@@ -1,9 +1,12 @@
 -- code-fence-runner.lua : executes/renders fenced blocks, with a persistent SHA-1 cache.
 --
 -- ================================ USER GUIDE ================================
---  Executable languages: python, c, cpp (c++, cxx, cc), java
+--  Executable languages: python, c, cpp (c++, cxx, cc), java, and mermaid (mmd).
 --                  Fenced blocks execute by default after confirmation on a cache miss.
 --                  trusted=true skips confirmation for a normal first run.
+--                  Mermaid diagrams use mmdc and are declarative; they do not prompt.
+--                  timeout=N limits fresh execution to N seconds; default 30,
+--                  configurable through MD2PDF_TIMEOUT; timeout=0 disables the limit.
 --                  print() / standard output is captured and shown under the code.
 --                  If the block fails, compiler errors or tracebacks are shown in the PDF.
 --                  Python additionally captures figures automatically (savefig / plt.show).
@@ -51,6 +54,7 @@
 --     figures=false       python only: save figures normally but do not embed them in the PDF
 --     deps="a.csv,b.npy"  extra files whose CONTENT is part of the cache key
 --     img="fig.png"       python only, legacy: a figure the code writes itself
+--     timeout=N           execution time limit in seconds (0 disables; fresh runs only)
 --  Python tracks the data files a block READS automatically; other languages need deps=.
 --  Cache keys include runtime/library versions. Successful Python runs also record workspace
 --  file side effects so a cache hit can restore outputs consumed by later blocks. The cache
@@ -87,50 +91,43 @@
 local IS_WIN   = package.config:sub(1, 1) == "\\"
 local NULL_DEV = IS_WIN and "NUL" or "/dev/null"
 
-local function warn(m) io.stderr:write("[code-fence-runner] " .. m .. "\n") end
-
 local PS_READ_FILE = table.concat({
-  "[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false);",
-  "$p = [Console]::In.ReadToEnd();",
+  "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false);",
+  "$p = [Console]::In.ReadToEnd().TrimEnd([char[]](13,10));",
   "if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { exit 1 };",
-  "try {",
-  "  $full = (Get-Item -LiteralPath $p -Force).FullName;",
-  "  $b = [System.IO.File]::ReadAllBytes($full);",
-  "  $s = [Console]::OpenStandardOutput();",
-  "  $s.Write($b, 0, $b.Length); $s.Flush()",
-  "} catch { exit 1 }"
+  "$b = [System.IO.File]::ReadAllBytes($p);",
+  "$s = [Console]::OpenStandardOutput();",
+  "$s.Write($b, 0, $b.Length); $s.Flush()"
 }, " ")
 
-local PS_FILE_EXISTS = table.concat({
-  "[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false);",
-  "$p = [Console]::In.ReadToEnd();",
-  "if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { exit 1 }"
-}, " ")
+local function warn(m) io.stderr:write("[code-fence-runner] " .. m .. "\n") end
 
 local function read_file(p)
   if not p or p == "" then return nil end
+  local has_unicode_path = IS_WIN and p:find("[\128-\255]") ~= nil
+  if has_unicode_path and pandoc and pandoc.system and pandoc.system.read_file then
+    local ok, contents = pcall(pandoc.system.read_file, p)
+    if ok and contents ~= nil then return contents end
+  end
+  if has_unicode_path then
+    local ok, contents = pcall(pandoc.pipe, "powershell", {
+      "-NoProfile", "-NonInteractive", "-Command", PS_READ_FILE
+    }, p)
+    if ok then return contents end
+    return nil
+  end
   local f = io.open(p, "rb")
-  if f then
-    local s = f:read("a"); f:close()
-    return s
-  end
-  if IS_WIN and p:find("[\128-\255]") then
-    local ok, s = pcall(pandoc.pipe, "powershell", { "-NoProfile", "-Command", PS_READ_FILE }, p)
-    if ok then return s end
-  end
-  return nil
+  if not f then return nil end
+  local s = f:read("a"); f:close()
+  return s
 end
 local function write_file(p, s)
   local f = assert(io.open(p, "wb")); f:write(s); f:close()
 end
 local function file_exists(p)
   if not p or p == "" then return false end
-  local f = io.open(p, "rb")
-  if f then f:close(); return true end
-  if IS_WIN and p:find("[\128-\255]") then
-    local ok = pcall(pandoc.pipe, "powershell", { "-NoProfile", "-Command", PS_FILE_EXISTS }, p)
-    return ok
-  end
+  if IS_WIN and p:find("[\128-\255]") then return read_file(p) ~= nil end
+  local f = io.open(p, "rb"); if f then f:close(); return true end
   return false
 end
 local function file_hash(p) local s = read_file(p); return s and pandoc.sha1(s) or nil end
@@ -1133,27 +1130,30 @@ local function base_name_of(p)
 end
 
 local function resolve_local_ref(base_dir, ref_url)
-  local raw = (ref_url or ""):match("^%s*(.-)%s*$"):gsub("&amp;", "&")
+  local raw = (ref_url or ""):gsub("&amp;", "&"):match("^%s*(.-)%s*$")
   local path_only, suffix = raw:match("^([^?#]+)(.*)$")
   path_only = path_only or raw
   suffix = suffix or ""
   if path_only:match("^file:///") then
-    path_only = path_only:gsub("^file:///*", ""):gsub("%%(%x%x)", function(h)
-      return string.char(tonumber(h, 16))
-    end)
+    path_only = path_only:gsub("^file:///*", "")
   end
-  local norm_p = slash(path_only)
-  local is_abs = norm_p:match("^%a:/") ~= nil or norm_p:sub(1, 1) == "/"
-  local combined = normalize_posix_path(is_abs and norm_p or ((base_dir or ".") .. "/" .. norm_p))
-  if combined:find("%%%x%x") and not file_exists(to_os_path(combined)) then
-    local decoded = combined:gsub("%%(%x%x)", function(h)
-      return string.char(tonumber(h, 16))
-    end)
-    if file_exists(to_os_path(decoded)) then
-      combined = decoded
-    end
+  local function normalize_ref_path(path)
+    local norm_p = slash(path)
+    local is_abs = norm_p:match("^%a:/") ~= nil or norm_p:sub(1, 1) == "/"
+    local combined = is_abs and norm_p or ((base_dir or ".") .. "/" .. norm_p)
+    return normalize_posix_path(combined)
   end
-  return combined, suffix
+  local encoded_path = normalize_ref_path(path_only)
+  local decoded_path = path_only:gsub("%%(%x%x)", function(h)
+    return string.char(tonumber(h, 16))
+  end)
+  if decoded_path == path_only then return encoded_path, suffix end
+  decoded_path = normalize_ref_path(decoded_path)
+  -- Prefer the decoded URL path when it exists, but retain literal-percent filenames.
+  if file_exists(to_os_path(decoded_path)) or not file_exists(to_os_path(encoded_path)) then
+    return decoded_path, suffix
+  end
+  return encoded_path, suffix
 end
 
 local function escape_latex_plain(s)
@@ -1687,8 +1687,7 @@ local function execute(cmd, timeout_sec, prefix)    -- -> success, exit code, ti
       "exit $p.ExitCode",
     }, "\r\n")
     write_file(ps1, script)
-    local ps_cmd = 'powershell -NoProfile -NonInteractive -InputFormat None -ExecutionPolicy Bypass -File "' .. to_os_path(ps1) .. '" < ' .. NULL_DEV .. ' > ' .. NULL_DEV
-    local a, _, c = os.execute(ps_cmd)
+    local a, _, c = os.execute('powershell -NoProfile -ExecutionPolicy Bypass -File "' .. to_os_path(ps1) .. '"')
     os.remove(ps1)
     code = (a == true) and 0 or (type(a) == "number" and a or c)
   else

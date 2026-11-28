@@ -399,6 +399,8 @@ Python execution and caching:
     - show=false: hide the source listing.
     - output=false: hide printed output in the PDF.
     - figures=false: do not embed captured figures; code may still save files.
+    - timeout=N: limit a fresh execution to N seconds (default 30). Set
+      MD2PDF_TIMEOUT to change the default; timeout=0 disables the limit.
 
 Example forced Python run:
 
@@ -426,6 +428,8 @@ Common problems
 - A glyph is blank: the template may not map that character or the font may not
   contain it. Check the XeLaTeX log and the template's Unicode notes.
 - A Python block is unexpectedly cached: add run=new or cache=false.
+- A code block stops after 30 seconds: set `timeout=N` on that fence or change
+  `MD2PDF_TIMEOUT`; use `timeout=0` to disable the runner's execution limit.
 - The PDF is open and cannot be replaced: close it in the PDF viewer and run
   compile.bat again.
 - The build reports errors: read the Pandoc/XeLaTeX messages printed by
@@ -455,6 +459,8 @@ side-by-side preview of `page-layout: whiteboard_html` documents (`.md`,
   `Whiteboard HTML: Open Preview to the Side`) to open the side-by-side Webview.
 - Press `Ctrl+S` to re-render the preview automatically; non-`whiteboard_html`
   documents are skipped with a warning.
+- The extension uses the config filters to build HTML; check the preview
+  implementation before assuming PDF-only runner behavior applies here.
 
 For detailed filter order, cache internals, metadata behavior, supported input
 contracts, failure modes, and extension guidance, read

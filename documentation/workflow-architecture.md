@@ -199,7 +199,10 @@ are excluded by design so that hyphens, dashes, and other Markdown syntax never
 cause ambiguity or delimiter clashes.
 
 Recognized executable languages are Python (python, py, python3, py3),
-C (c), C++ (cpp, c++, cxx, cc), Java (java), and LaTeX/TeX (latex, tex).
+C (c), C++ (cpp, c++, cxx, cc), Java (java), and Mermaid (mermaid, mmd).
+LaTeX/TeX fences are rendered locally and are not executed as programs.
+Fresh executions have a 30-second default timeout. Set `MD2PDF_TIMEOUT` to change
+the default or use the `timeout=N` fence attribute; `timeout=0` disables it.
 Attributes use Pandoc fenced-code syntax, for example:
 
     ```{.python run=new show=false maxlines=20}

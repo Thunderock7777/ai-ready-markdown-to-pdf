@@ -5,7 +5,7 @@ Pandoc, XeLaTeX, and two Lua filters. Executable code fences in Python, C, C++,
 Java, and Mermaid can run during the build with universal caching and approval controls,
 while LaTeX fences render source snippets without executing them.
 
-**Current project version: 1.8.7**.
+**Current project version: 1.8.8**.
 
 > **Paste an AI chat response and compile it directly.** A copied response from
 > ChatGPT, Gemini chat, or NotebookLM can be compiled as-is when it uses
@@ -254,10 +254,11 @@ Options are written as Pandoc fence attributes (e.g. ```` ```{.python run=new sh
 | `maxlines=N` | Limit the number of displayed output lines. |
 | `deps="a.csv,b.npy"` | Include these files in the block's cache key. |
 | `figures=false` | Python only: do not embed captured figures in the PDF. |
+| `timeout=N` | Execution limit in seconds (default 30, configurable with `MD2PDF_TIMEOUT`); `0` disables it. |
 
 The regression guide compares default cached Python, `run=new` fresh execution,
 and `run=false` source-only rendering. Compile `documentation\compiled-fence-test.md`
-to verify all language code fences, compilation, execution, and error handling.
+to exercise the language examples included in the fixture, compilation, execution, and error handling.
 Optional Python graphs require `py -m pip install numpy matplotlib`.
 
 Use `run=new` or `cache=false` for blocks whose results depend on changing

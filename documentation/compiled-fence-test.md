@@ -9,7 +9,9 @@ title-rule: true
 
 # Universal Code Fence & Rendering Verification Suite
 
-This document is the comprehensive verification suite exercising every supported language, attribute, execution model, run value, and failure-handling resilience path documented in `rendering-rules.md`.
+This is a manual regression fixture covering representative supported languages,
+attributes, execution paths, and failure handling. It does not exercise every
+attribute or every supported input; see rendering-rules.md for the full reference.
 
 ---
 

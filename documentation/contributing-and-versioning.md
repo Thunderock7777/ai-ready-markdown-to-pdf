@@ -167,6 +167,9 @@ intentional release:
   number: for example, 1.2.2 -> 1.3.0 -> 1.4.0.
 - An incompatible public behavior/API change increments the first number and
   resets the other numbers: for example, 1.4.0 -> 2.0.0.
+- A focused follow-up fix released after a patch may use a fourth component:
+  1.8.8 -> 1.8.8.1. Increment that component for each follow-up in the same
+  patch series; the next regular patch returns to three components.
 - Documentation-only or maintenance-only releases use the patch increment
   unless they are included in another versioned change.
 
@@ -480,7 +483,13 @@ Version 1.8.8 cycle
   Starting count: 0 / 500
 
 Change ledger
-  2026-11-28 | Unicode-safe Windows HTML paths and decoding of saved-page local asset URLs | source +44 / -9 | 53 / 500 (working-tree change relative to origin/main)
+  2026-11-28 | Unicode-safe Windows HTML paths and decoding of saved-page local asset URLs | source +44 / -9 | 53 / 500
+  2026-11-28 | Preserve explicit ordered-list starts in the HTML LaTeX-reader pass | source +4 / -0 | 57 / 500 (versioned as 1.8.8.1 PATCH)
+
+Version 1.8.8.1 cycle
+  Starting count: 0 / 500
+
+Change ledger
 After a version increment, add a new cycle header with the new version and
 reset count. Retain prior entries so the progression remains reviewable.
 Documentation-only or regression-fixture-only changes add a ledger entry with

@@ -686,6 +686,10 @@ processed = process_inline_htmlsvg(processed)
 processed = process_display_math(processed)
 processed = process_inline_math(processed)
 processed = unwrap_highlighting_blocks(processed)
+-- Pandoc's LaTeX reader drops enumerate start counters when this default label
+-- override is present. Remove it in the HTML-only intermediate so setcounter
+-- values survive parsing and become <ol start="N"> in the HTML writer.
+processed = processed:gsub("\\def\\labelenumi%s*{%s*\\arabic%s*{enumi}%s*%.%s*}", "")
 
 if not write_file(output_path, processed) then
   io.stderr:write("[tex-to-html-preprocessor] Error: cannot write output file: " .. output_path .. "\n")

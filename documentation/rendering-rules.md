@@ -55,7 +55,7 @@ Final Output PDF (Delivered beside first input file)
 
 ## 2. Master Language Index & Classification
 
-The pipeline recognizes **8 distinct language categories**, each with its own execution model, isolation guarantees, and output formatting:
+The pipeline recognizes **9 distinct language categories**, each with its own execution model, isolation guarantees, and output formatting:
 
 | Language Identifier | Aliases | Classification | Execution Engine | Primary Output in PDF |
 |---|---|---|---|---|
@@ -693,8 +693,8 @@ Use this reference table to see which attributes apply to which languages in the
 
 | Attribute | Accepted Values | Target Languages | Exact Operational Behavior |
 |---|---|---|---|
-| **`run`** | `true`, `false`, `new` | All languages | `false` forces listing only; `new` forces cache-bypass and prompts for confirmation. |
-| **`trusted`** | `true`, `false` | Python, C, C++, Java | `true` skips confirmation prompt for ordinary uncached executions. |
+| **`run`** | `true`, `false`, `new` | Recognized code fences | `false` leaves the source as a listing; `new` forces a fresh execution for executable languages. Mermaid renders its declarative diagram; LaTeX/TeX use their render handler. |
+| **`trusted`** | `true`, `false` | Python, C, C++, Java | `true` skips confirmation for ordinary uncached executions; forced fresh runs still ask. Mermaid is declarative and does not prompt. |
 | **`show`** | `true`, `false` | All executable languages | `false` hides the source code listing; `true` (in LaTeX) shows source *and* renders output. |
 | **`output`** | `true`, `false` | Python, C, C++, Java | `false` suppresses stdout text output from the compiled PDF. |
 | **`error`** | `true`, `false` | Python, C, C++, Java | `false` suppresses the rendered red error box in the PDF (errors still log to console). |
@@ -702,3 +702,8 @@ Use this reference table to see which attributes apply to which languages in the
 | **`figures`** | `true`, `false` | Python | `false` suppresses auto-embedding Matplotlib figures in the PDF. |
 | **`deps`** | Quoted string | Python | Comma-separated files whose SHA-1 hashes participate in cache invalidation. |
 | **`cache`** | `true`, `false` | Python, C, C++, Java | Alias for `run=new`: `cache=false` bypasses cache and prompts for fresh execution. |
+| **`timeout`** | Non-negative seconds | Python, C, C++, Java, Mermaid | Execution limit; defaults to `MD2PDF_TIMEOUT` or 30 seconds. `timeout=0` disables it. |
+
+Timeout applies to fresh process execution. A valid cache hit skips process
+execution and therefore does not use the timeout setting. Mermaid CLI is covered
+by the same timeout limit.

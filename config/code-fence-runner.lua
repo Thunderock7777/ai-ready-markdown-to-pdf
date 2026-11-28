@@ -1,9 +1,12 @@
 -- code-fence-runner.lua : executes/renders fenced blocks, with a persistent SHA-1 cache.
 --
 -- ================================ USER GUIDE ================================
---  Executable languages: python, c, cpp (c++, cxx, cc), java
+--  Executable languages: python, c, cpp (c++, cxx, cc), java, and mermaid (mmd).
 --                  Fenced blocks execute by default after confirmation on a cache miss.
 --                  trusted=true skips confirmation for a normal first run.
+--                  Mermaid diagrams use mmdc and are declarative; they do not prompt.
+--                  timeout=N limits fresh execution to N seconds; default 30,
+--                  configurable through MD2PDF_TIMEOUT; timeout=0 disables the limit.
 --                  print() / standard output is captured and shown under the code.
 --                  If the block fails, compiler errors or tracebacks are shown in the PDF.
 --                  Python additionally captures figures automatically (savefig / plt.show).
@@ -51,6 +54,7 @@
 --     figures=false       python only: save figures normally but do not embed them in the PDF
 --     deps="a.csv,b.npy"  extra files whose CONTENT is part of the cache key
 --     img="fig.png"       python only, legacy: a figure the code writes itself
+--     timeout=N           execution time limit in seconds (0 disables; fresh runs only)
 --  Python tracks the data files a block READS automatically; other languages need deps=.
 --  Cache keys include runtime/library versions. Successful Python runs also record workspace
 --  file side effects so a cache hit can restore outputs consumed by later blocks. The cache
@@ -87,9 +91,31 @@
 local IS_WIN   = package.config:sub(1, 1) == "\\"
 local NULL_DEV = IS_WIN and "NUL" or "/dev/null"
 
+local PS_READ_FILE = table.concat({
+  "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false);",
+  "$p = [Console]::In.ReadToEnd().TrimEnd([char[]](13,10));",
+  "if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { exit 1 };",
+  "$b = [System.IO.File]::ReadAllBytes($p);",
+  "$s = [Console]::OpenStandardOutput();",
+  "$s.Write($b, 0, $b.Length); $s.Flush()"
+}, " ")
+
 local function warn(m) io.stderr:write("[code-fence-runner] " .. m .. "\n") end
 
 local function read_file(p)
+  if not p or p == "" then return nil end
+  local has_unicode_path = IS_WIN and p:find("[\128-\255]") ~= nil
+  if has_unicode_path and pandoc and pandoc.system and pandoc.system.read_file then
+    local ok, contents = pcall(pandoc.system.read_file, p)
+    if ok and contents ~= nil then return contents end
+  end
+  if has_unicode_path then
+    local ok, contents = pcall(pandoc.pipe, "powershell", {
+      "-NoProfile", "-NonInteractive", "-Command", PS_READ_FILE
+    }, p)
+    if ok then return contents end
+    return nil
+  end
   local f = io.open(p, "rb")
   if not f then return nil end
   local s = f:read("a"); f:close()
@@ -99,6 +125,8 @@ local function write_file(p, s)
   local f = assert(io.open(p, "wb")); f:write(s); f:close()
 end
 local function file_exists(p)
+  if not p or p == "" then return false end
+  if IS_WIN and p:find("[\128-\255]") then return read_file(p) ~= nil end
   local f = io.open(p, "rb"); if f then f:close(); return true end
   return false
 end
@@ -1102,19 +1130,30 @@ local function base_name_of(p)
 end
 
 local function resolve_local_ref(base_dir, ref_url)
-  local raw = (ref_url or ""):match("^%s*(.-)%s*$")
+  local raw = (ref_url or ""):gsub("&amp;", "&"):match("^%s*(.-)%s*$")
   local path_only, suffix = raw:match("^([^?#]+)(.*)$")
   path_only = path_only or raw
   suffix = suffix or ""
   if path_only:match("^file:///") then
-    path_only = path_only:gsub("^file:///*", ""):gsub("%%(%x%x)", function(h)
-      return string.char(tonumber(h, 16))
-    end)
+    path_only = path_only:gsub("^file:///*", "")
   end
-  local norm_p = slash(path_only)
-  local is_abs = norm_p:match("^%a:/") ~= nil or norm_p:sub(1, 1) == "/"
-  local combined = is_abs and norm_p or ((base_dir or ".") .. "/" .. norm_p)
-  return normalize_posix_path(combined), suffix
+  local function normalize_ref_path(path)
+    local norm_p = slash(path)
+    local is_abs = norm_p:match("^%a:/") ~= nil or norm_p:sub(1, 1) == "/"
+    local combined = is_abs and norm_p or ((base_dir or ".") .. "/" .. norm_p)
+    return normalize_posix_path(combined)
+  end
+  local encoded_path = normalize_ref_path(path_only)
+  local decoded_path = path_only:gsub("%%(%x%x)", function(h)
+    return string.char(tonumber(h, 16))
+  end)
+  if decoded_path == path_only then return encoded_path, suffix end
+  decoded_path = normalize_ref_path(decoded_path)
+  -- Prefer the decoded URL path when it exists, but retain literal-percent filenames.
+  if file_exists(to_os_path(decoded_path)) or not file_exists(to_os_path(encoded_path)) then
+    return decoded_path, suffix
+  end
+  return encoded_path, suffix
 end
 
 local function escape_latex_plain(s)
@@ -1537,6 +1576,7 @@ register{ id = "html", names = { "html", "htm" }, render = render_html }
 -- ------------------------------- 3. runner ----------------------------------
 local ERR_LINES = 30            -- how many trailing lines of an error report go into the PDF
 local OUTPUT_LABEL = "OUTPUT:"    -- heading shown above printed output (set to "" for no heading)
+local DEFAULT_TIMEOUT = tonumber(os.getenv("MD2PDF_TIMEOUT")) or 30 -- seconds (0 disables)
 
 local function fill(template, vars)
   return (template:gsub("@@(%u+)@@", function(k)
@@ -1617,11 +1657,48 @@ local function command_line(spec, exe, script, out, err, prefix, text)
   return cmd
 end
 
-local function execute(cmd)                         -- -> success, exit code   (Lua 5.1 .. 5.4)
-  local a, _, c = os.execute(cmd)
-  if a == true then return true, 0 end
-  if type(a) == "number" then return a == 0, a end
-  return false, c
+local function execute(cmd, timeout_sec, prefix)    -- -> success, exit code, timed_out
+  if not timeout_sec or timeout_sec <= 0 then
+    local a, _, c = os.execute(cmd)
+    if a == true then return true, 0, false end
+    if type(a) == "number" then return a == 0, a, false end
+    return false, c, false
+  end
+
+  local code
+  if IS_WIN then
+    local ps1 = prefix .. "_timeout.ps1"
+    local ms = math.floor(timeout_sec * 1000)
+    local script = table.concat({
+      "$cmd = @'",
+      cmd,
+      "'@",
+      "$p = New-Object System.Diagnostics.Process",
+      "$p.StartInfo.FileName = 'cmd.exe'",
+      "$p.StartInfo.Arguments = '/d /c ' + $cmd",
+      "$p.StartInfo.UseShellExecute = $false",
+      "$p.StartInfo.CreateNoWindow = $true",
+      "[void]$p.Start()",
+      "if (-not $p.WaitForExit(" .. ms .. ")) {",
+      "  & taskkill /PID $p.Id /T /F *> $null",
+      "  [void]$p.WaitForExit(2000)",
+      "  exit 124",
+      "}",
+      "exit $p.ExitCode",
+    }, "\r\n")
+    write_file(ps1, script)
+    local a, _, c = os.execute('powershell -NoProfile -ExecutionPolicy Bypass -File "' .. to_os_path(ps1) .. '"')
+    os.remove(ps1)
+    code = (a == true) and 0 or (type(a) == "number" and a or c)
+  else
+    local sh_cmd = "'" .. cmd:gsub("'", "'\\''") .. "'"
+    local wrapped = string.format("timeout -k 2 %d sh -c %s", math.floor(timeout_sec), sh_cmd)
+    local a, _, c = os.execute(wrapped)
+    code = (a == true) and 0 or (type(a) == "number" and a or c)
+  end
+
+  if code == 124 then return false, 124, true end
+  return code == 0, code, false
 end
 
 local function echo_stderr(err)
@@ -1652,7 +1729,8 @@ local function run_fresh(el, spec, exe, name)
   end
   write_file(scriptf, script_content)
 
-  local ok, code = execute(command_line(spec, exe, scriptf, outf, errf, prefix, el.text))
+  local timeout_sec = tonumber(el.attributes["timeout"]) or DEFAULT_TIMEOUT
+  local ok, code, timed_out = execute(command_line(spec, exe, scriptf, outf, errf, prefix, el.text), timeout_sec, prefix)
   os.remove(scriptf); os.remove(codef)
   if spec.cleanup then spec.cleanup(prefix, el.text) end
 
@@ -1662,18 +1740,27 @@ local function run_fresh(el, spec, exe, name)
   echo_stderr(err)
 
   if not ok then
-    local msg = spec.label .. " exited with an error (exit code " .. tostring(code) .. ")"
-    if code == 127 or code == 9009 or err:find("not recognized") then            -- sh / cmd.exe use these for "command not found"
-      msg = msg .. string.format(" -- if '%s' itself is missing, install it or set the %s environment variable",
-                                 exe, spec.exe_env)
+    local msg
+    if timed_out then
+      msg = string.format("%s took too long (stopped after %gs).", spec.label, timeout_sec)
+    else
+      msg = spec.label .. " exited with an error (exit code " .. tostring(code) .. ")"
+      if code == 127 or code == 9009 or err:find("not recognized") then            -- sh / cmd.exe use these for "command not found"
+        msg = msg .. string.format(" -- if '%s' itself is missing, install it or set the %s environment variable",
+                                   exe, spec.exe_env)
+      end
     end
     warn(msg)
     for _, v in ipairs({ slash(codef), (codef:gsub("/", "\\")), slash(scriptf), (scriptf:gsub("/", "\\")) }) do   -- show a readable name in the PDF
       err = replace_plain(err, v, "<code block>")
     end
-    if trim_end(err) == "" then err = msg end
+    if timed_out then
+      err = (trim_end(err) ~= "" and (trim_end(err) .. "\n") or "") .. msg
+    elseif trim_end(err) == "" then
+      err = msg
+    end
     purge(name)                                    -- never cache a failed run
-    return { ok = false, out = out, err = err, figs = {} }
+    return { ok = false, timed_out = timed_out, timeout = timeout_sec, out = out, err = err, figs = {} }
   end
 
   local figs = find_figures(name)
@@ -1751,7 +1838,10 @@ local function render(el, spec, res)
   end
 
   if not res.ok and a["error"] ~= "false" then
-    blocks[#blocks + 1] = pandoc.Para({ pandoc.Strong({ pandoc.Str(spec.label .. " error - this block did not finish:") }) })
+    local heading = res.timed_out
+      and string.format("%s took too long (stopped after %gs):", spec.label, res.timeout)
+      or (spec.label .. " error - this block did not finish:")
+    blocks[#blocks + 1] = pandoc.Para({ pandoc.Strong({ pandoc.Str(heading) }) })
     blocks[#blocks + 1] = pandoc.CodeBlock(last_lines(trim_end(res.err), ERR_LINES), pandoc.Attr("", { "error" }))
   end
 

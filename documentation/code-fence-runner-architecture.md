@@ -4,13 +4,13 @@ CODE FENCE RUNNER: ARCHITECTURE AND BUILD GUIDE
 Purpose and scope
 -----------------
 This guide documents config\code-fence-runner.lua: how Pandoc invokes it,
-language registration and dispatch, Python, C, C++, Java, and LaTeX/TeX behavior, cache and
+language registration and dispatch, Python, C, C++, Java, Mermaid, HTML, and LaTeX/TeX behavior, cache and
 figure artifacts, every named Lua and embedded wrapper function, and a
 step-by-step extension and validation procedure.
 
 The runner is the second Lua filter in compile.bat. It receives the normalized
 combined Pandoc AST from markdown-normalizer.lua. It executes recognized
-executable-language blocks (Python, C, C++, Java), renders their source/output/errors/figures, and
+executable-language blocks (Python, C, C++, Java, and Mermaid), renders their source/output/errors/figures, and
 renders LaTeX/TeX blocks without executing them. Executable blocks run with the invoking
 user's permissions; the filter is not a sandbox.
 
@@ -33,9 +33,12 @@ build exists.
    - C: c (selected via C_COMPILER or default "gcc")
    - C++: cpp, c++, cxx, cc (selected via CPP_COMPILER or default "g++")
    - Java: java (selected via JAVA_RUNNER or default "java"; compiler via JAVAC_COMPILER or "javac")
-   - Mermaid: mermaid, mmd (selected via MERMAID_CLI or default "mmdc"; renders vector PDF diagrams)
+   - Mermaid: mermaid, mmd (selected via MERMAID_CLI or default "mmdc"; renders vector PDF diagrams without a consent prompt)
    The runner fingerprints the runtime/compiler, builds a cache key, restores a valid
-   result when possible, and otherwise asks before execution unless trusted=true.
+   result when possible, and otherwise asks before executable code runs unless trusted=true.
+   Mermaid is declarative diagram input and does not use the code consent prompt.
+   Fresh executions default to a 30-second timeout; MD2PDF_TIMEOUT sets the default,
+   a fence timeout=N overrides it, and timeout=0 disables it. Cache hits do not execute.
    run=new and cache=false always require a fresh confirmation.
 6. run_fresh writes the user source and generated wrapper in MD2PDF_CACHE,
    executes it with OS-level stdin/stdout/stderr redirection, gathers output,
@@ -60,7 +63,7 @@ Pandoc CodeBlock
   el.text       original fence source.
   el.classes    language classes; the first class is lowercased for dispatch.
   el.attributes key/value fence attributes such as run, trusted, show, output,
-                error, maxlines, cache, figures, deps, and img.
+                error, maxlines, cache, figures, deps, img, and timeout.
   el is the Pandoc element passed by the document walk.
 
 LANGS
@@ -337,11 +340,14 @@ Function reference: utilities and cache
   warn(message)
     Writes a [code-fence-runner] diagnostic to stderr.
   read_file(path) -> string or nil
-    Reads binary-safe file contents; returns nil when open fails.
+    Reads binary-safe file contents. On Windows, non-ASCII paths use
+    pandoc.system.read_file when available, then a PowerShell fallback that
+    receives the path on stdin so shell metacharacters are not parsed.
   write_file(path, contents)
     Writes binary-safe bytes. Asserts that the file can be opened.
   file_exists(path) -> boolean
-    Opens a file in binary mode and closes it.
+    Opens a file in binary mode and closes it; non-ASCII Windows paths use the
+    same UTF-8-aware read path as read_file.
   file_hash(path) -> SHA-1 or nil
     Hashes file contents with pandoc.sha1.
   slash(path) -> path
@@ -374,6 +380,10 @@ Function reference: utilities and cache
   read_meta(path) -> figure list or nil
     Reads saved figure paths and invalidates metadata if a referenced image is
     absent.
+  resolve_local_ref(base_dir, ref_url) -> path, suffix
+    Resolves relative and absolute local HTML asset references, decodes
+    percent-escaped path bytes and HTML &amp; entities, and keeps a literal
+    percent-escaped filename when that is the path that exists.
   deps_key(list) -> cache-key text
     Parses comma-separated explicit deps= paths, hashes contents, records
     missing files distinctly, and warns for missing dependencies.
@@ -511,6 +521,10 @@ Function reference: execution and rendering
     Applies show/output/error/maxlines/figures/img attributes. It creates
     source and stdout CodeBlocks, a labeled error paragraph plus traceback
     CodeBlock for failed runs, and Image blocks for available figures.
+  render_html(CodeBlock, class, preamble, doc_state) -> Pandoc blocks
+    Reads a local HTML file or uses inline HTML, then recursively bundles local
+    CSS, JavaScript, image, and module assets through resolve_local_ref and
+    read_file. Unicode Windows paths and saved-page URL escaping are supported.
   process_code_block(CodeBlock, preamble) -> replacement or nil
     Preserves run=false and unknown-language blocks. Resolves the first class
     through LANGS; calls a render-only handler or executes then renders.

@@ -18,7 +18,7 @@ preservation of the last successful PDF during a failed replacement, and an
 end-to-end regression document. It is credible for a technically comfortable
 Windows user who controls the input and installed toolchain.
 
-The score is not higher because Python fences run as the current user without
+The score is not higher because executable code fences run as the current user without
 isolation, external tools and packages are not version-pinned or provisioned,
 and several real-world dependencies remain outside cache tracking. It is also
 a Windows batch workflow rather than a portable or unattended build system.
@@ -83,7 +83,7 @@ Scorecard
    execute code, and avoids claiming universal compatibility.
 
 7. Security and isolation:                 5.0 / 10
-   Python fences execute with the user's permissions and are not sandboxed.
+   Python, C, C++, and Java fences execute with the user's permissions and are not sandboxed. Mermaid input is declarative and is rendered by Mermaid CLI.
    The workflow asks before uncached and forced fresh runs, but a confirmation
    prompt is not a permission boundary; trusted=true can bypass ordinary
    first-run confirmation, and valid cache hits do not execute code. It is not
@@ -107,13 +107,13 @@ Strong points worth preserving
 - Keep warnings visible for cleanup, unsupported content, missing glyphs, and
   Python failures. Silent content loss would undermine the direct-paste goal.
 - Keep the distinction between ordinary Markdown (unfenced), LaTeX fences
-  (rendered), and Python fences (executed) clear in every user-facing guide.
+  (rendered), executable language fences (run), and Mermaid diagrams (rendered by mmdc) clear in every user-facing guide.
 - Keep Python dependency installation separate and explicit; the compiler
   should not silently install packages into a user's environment.
 
 Concrete limitations and their impact
 --------------------------------------
-1. Executable Python is not sandboxed.
+1. Executable code fences are not sandboxed.
    Impact: a malicious or careless block can read, modify, or delete files
    available to the user's account, or access the network. Only compile trusted
    inputs. This is the most important operational risk.
@@ -144,86 +144,10 @@ Concrete limitations and their impact
    directly suitable for unattended CI, macOS, or Linux without a separate
    wrapper and validation effort.
 
-Documentation-file currency audit
--------------------------------
-README.md
-  Status: current after this audit.
-  It matches the present root/config layout, multi-input ordering, output next
-  to the first input, required tools, Python package responsibility, supported
-  fence attributes, and known limitations. It now gives a direct AI-response
-  workflow: paste an unedited response into a .txt file and compile it. The
-  compatibility claim is explicitly limited to supported content. Its
-  PowerShell examples work from the tool root and demonstrate both single-file
-  and multi-file compilation.
-
-documentation\installation-and-usage.md
-  Status: current after this audit.
-  It covers installation, command-line/web sources, Python 3.8+ and the `py`
-  launcher, separate Python-package installation, single/multiple inputs,
-  output placement, Markdown/LaTeX/Python rules, cache attributes, and
-  troubleshooting. This audit clarified that output is beside the first input
-  (the tool root only when the input is kept there), and added the no-manual-
-  editing AI-response steps with a compatibility boundary.
-
-documentation\contributing-and-versioning.md
-  Status: added as the project maintenance policy.
-  It requires repository/documentation review, source comments for non-obvious
-  behavior and architecture changes, an impact review of all documentation and the
-  README, a focused test compile through compile.bat for every feature addition
-  or bug fix, avoiding unnecessary rebuilds of the large regression fixture,
-  and a 500-changed-line version ledger starting at 1.0.0. The ledger counts
-  changes only in project-maintained system files that affect workflow behavior,
-  excluding documentation, regression fixtures, and sample/user inputs.
-
-documentation\workflow-architecture.md
-  Status: current after this audit.
-  It describes the config layout, invocation, multi-file metadata/content
-  behavior, filter order, citeproc stage, LaTeX/Python processing, cache
-  behavior, failure cases, regression process, and extension points. The
-  regression command now uses a portable relative path and says to run it from
-  the tool root instead of embedding a machine-specific D:\latex_editor path.
-
-documentation\markdown-normalizer-architecture.md and
-documentation\code-fence-runner-architecture.md
-  Status: added as filter implementation guides.
-  They document each filter's entry point and function responsibilities,
-  configuration/state, execution order, and practical change/validation steps.
-
-documentation\filter-feature-regression.md
-  Status: current after this audit.
-  It is the executable regression fixture rather than a setup guide and is
-  paired with filter-feature-regression-part-2.md for multi-input validation.
-  It describes intentional warnings/failures, expected outputs, and the
-  two-input ordering/output-count check. The documented commands run from the
-  tool root and avoid machine-specific paths. Continue to update expected
-  results whenever filter behavior changes.
-
-documentation\rendering-rules.md
-  Status: current after this audit.
-  Serves as the comprehensive reference specification for all language rendering
-  rules, universal code fence attributes, execution lifecycles, and error badges.
-
-documentation\compiled-fence-test.md
-  Status: current after this audit.
-  Master test suite validating multi-language execution (Python, C, C++, Java),
-  fenced YAML metadata, and error handling resilience across all attributes.
+Documentation inventory and currency notes
+----------------------------------------
+The detailed user guides and implementation guides are maintained as separate references. Keep version-specific statements aligned with README.md and the code at the release commit; do not treat commit subjects as release declarations. The compiled-fence-test.md and filter-feature-regression.md files are manual fixtures with representative coverage, not exhaustive validation of every attribute or input.
 
 Assessment method and confidence
 -------------------------------
-The ratings are an engineering judgment based on reading the current wrapper,
-filters, template, regression fixtures, and user-facing documents.
-This assessment does not claim exhaustive fuzzing, a security penetration test,
-or validation across every Pandoc/Python/TeX distribution version. The
-single- and two-input regression builds completed successfully in this workflow.
-The two-input PDF was additionally checked for marker count and order.
-Documentation-only edits do not require another PDF rebuild.
-
-Final judgment
---------------
-For an interactive, Windows-based personal workflow, this is a capable,
-well-structured tool with thoughtful cache and failure behavior. Its standout
-feature is making common AI-generated Markdown/LaTeX responses usable without
-hand-cleaning. Its principal boundary is equally clear: it is not a universal
-AI-output converter, a reproducible package manager, or a secure sandbox for
-untrusted executable fences. Treating those boundaries as explicit product
-contracts is the best way to keep the project professional and reliable.
+The ratings are an engineering judgment based on the current wrapper, filters, template, regression fixtures, and documentation. This assessment does not claim exhaustive fuzzing, a security penetration test, or validation across every dependency version. No validation run is implied by this document.

@@ -76,7 +76,7 @@ After a behavior, feature, bug-fix, or architecture change:
    - documentation\workflow-assessment.md: Technical assessment scorecard, operational security analysis, and architectural limitations.
    - documentation\filter-feature-regression.md: Primary end-to-end regression fixture exercising normalized formatting, preamble extraction, and standard behaviors.
    - documentation\filter-feature-regression-part-2.md: Companion regression fixture verifying multi-input concatenation order and single-output execution guarantees.
-   - documentation\compiled-fence-test.md: Comprehensive executable fence test suite exercising all supported language runtimes, attributes, and failure modes.
+  - documentation\compiled-fence-test.md: Manual regression fixture covering representative executable fence languages, attributes, and failure modes; it is not exhaustive.
 2. Update README.md and each affected guide in the same change. Keep definitions,
    syntax, policy tables, error diagnostics, and feature descriptions synchronized.
 3. Confirm that unaffected guides remain accurate. Do not edit unrelated files
@@ -466,7 +466,21 @@ Version 1.8.6 cycle
   Starting count: 0 / 500
 
 Change ledger
+  2026-11-27 | Preserve HTML line breaks inside Markdown tables and LaTeX minipage table cells | source +66 / -2 | 68 / 500
+  2026-11-27 | Keep the VS Code preview unchanged on save and add in-preview refresh | source +19 / -2 | 89 / 500
+  2026-11-27 | Versioned the preview and table fixes as 1.8.7 (PATCH)
 
+Version 1.8.7 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-11-27 | Build timeout support and subsequent fixes/reverts through the 1.8.8 release | source +193 / -114 | 307 / 500 (versioned as 1.8.8 PATCH)
+
+Version 1.8.8 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-11-28 | Unicode-safe Windows HTML paths and decoding of saved-page local asset URLs | source +44 / -9 | 53 / 500 (working-tree change relative to origin/main)
 After a version increment, add a new cycle header with the new version and
 reset count. Retain prior entries so the progression remains reviewable.
 Documentation-only or regression-fixture-only changes add a ledger entry with

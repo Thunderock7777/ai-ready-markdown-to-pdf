@@ -130,6 +130,12 @@ deck. `whiteboard` and `whiteboard_html` automatically expand document width for
 multi-column tables, nested margin/color boxes, and wide code blocks; in
 `whiteboard_html`, that expanded width is also applied to the HTML canvas (`--whiteboard-width` / `--document-width`) alongside MathJax math and collapsible boxes. Unsupported `page-layout` values produce a warning and keep the A4 layout.
 
+In `whiteboard_html`, visible content inside `latex` fences and the document
+body of a full-document `latex_unv` fence is compiled with the generated TeX
+preamble and embedded as SVG. This lets TeX-defined macros inside those fences
+render as they do in the PDF; math outside LaTeX fences continues through
+MathJax.
+
 Title rule
 ----------
 The template draws a horizontal rule below the title by default. To hide it,

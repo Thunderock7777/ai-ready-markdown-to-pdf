@@ -1374,6 +1374,11 @@ local function normalize_math_unicode(s)
   return cleanup_boldsymbol(table.concat(chars))
 end
 
+-- htmlsvg is a PDF no-op and marks visible LaTeX fence content for SVG conversion in whiteboard HTML.
+local function html_svg_body(normalized)
+  return "\\begin{htmlsvg}\n{\\begingroup\n" .. normalized .. "\n\\par\\endgroup}\n\\end{htmlsvg}"
+end
+
 local function render_latex_unv(el, class, preamble, doc_state)
   local out = {}
   if el.attributes["show"] == "true" then
@@ -1412,7 +1417,7 @@ local function render_latex_unv(el, class, preamble, doc_state)
   -- Post-document content is local body
   if body_content and body_content:match("%S") then
     local normalized = normalize_math_unicode(body_content:match("^%s*(.-)%s*$"))
-    local isolated_body = "{\\begingroup\n" .. normalized .. "\n\\par\\endgroup}"
+    local isolated_body = html_svg_body(normalized)
     out[#out + 1] = pandoc.RawBlock("latex", isolated_body)
   end
 
@@ -1452,7 +1457,7 @@ local function render_latex(el, class, preamble, doc_state)
     -- Render local body
     if body_content:match("%S") then
       local normalized = normalize_math_unicode(body_content:match("^%s*(.-)%s*$"))
-      local isolated_body = "{\\begingroup\n" .. normalized .. "\n\\par\\endgroup}"
+      local isolated_body = html_svg_body(normalized)
       out[#out + 1] = pandoc.RawBlock("latex", isolated_body)
     end
     return out
@@ -1469,7 +1474,7 @@ local function render_latex(el, class, preamble, doc_state)
 
     if remaining:match("%S") then
       local normalized = normalize_math_unicode(remaining:match("^%s*(.-)%s*$"))
-      local isolated_body = "{\\begingroup\n" .. normalized .. "\n\\par\\endgroup}"
+      local isolated_body = html_svg_body(normalized)
       out[#out + 1] = pandoc.RawBlock("latex", isolated_body)
     end
     return out
@@ -1500,7 +1505,7 @@ local function render_htmlsvg(el, class, preamble, doc_state)
   end
 
   local normalized = normalize_math_unicode(body_content:match("^%s*(.-)%s*$"))
-  local isolated_body = "\\begin{htmlsvg}\n{\\begingroup\n" .. normalized .. "\n\\par\\endgroup}\n\\end{htmlsvg}"
+  local isolated_body = html_svg_body(normalized)
   out[#out + 1] = pandoc.RawBlock("latex", isolated_body)
   return out
 end

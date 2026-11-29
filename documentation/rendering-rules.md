@@ -166,6 +166,7 @@ database:
 * **Template-Aware Duplicate Filtering:** The runner scans the active `custom.tex` template at runtime to find package imports and declarations it provides. It removes matching imports and common repeated definitions, including supported macro, environment, theorem, counter, toggle, length, font, and Unicode declarations. For `\IfFileExists` branches, it uses `kpsewhich` when available to identify the active template branch; it falls back to scanning available branches when it cannot determine the choice.
 * **Protected Scaffolding:** Copied title and table-of-contents commands and their supported definitions (`\title`, `\author`, `\date`, `\maketitle`, `\tableofcontents`) are removed when the template owns those document elements.
 * **Parser Limit:** Duplicate detection recognizes common direct TeX forms such as `\newcommand`, `\renewcommand`, `\def`, and `\let`. It is a lexical scan, not a full TeX interpreter; indirect constructions such as dynamically assembled control-sequence names may not be recognized.
+* **Whiteboard HTML:** If the `latex_unv` block contains a document body after `\begin{document}`, that body is marked for SVG rendering. Its preamble declarations remain available to the SVG compiler.
 
 #### Examples
 
@@ -207,6 +208,7 @@ Here is text inside the body of the pasted document: $\sinc(x) = \frac{\sin x}{x
 * **Import Handling:** Package/library imports before `\begin{document}` are accepted in standard `latex` fences. Imports already managed by `custom.tex` are removed; other imports are included in the generated document preamble. A full document's class and document boundary are removed so its body content can render in the workflow's document.
 * **Preamble Rules:** Before `\begin{document}`, standard `latex` fences may contain package and library imports. Imports already provided by `custom.tex` are removed. Any other remaining preamble declaration is not executed and the block is demoted to a `run=false` listing. Use `latex_unv` for additional universal preamble commands.
 * **Template Definitions and Scaffolding:** In both standard and universal LaTeX fences, declarations duplicated by `custom.tex` and copied title/table-of-contents scaffolding are stripped. Unrelated definitions in `latex_unv` remain available to the document.
+* **Whiteboard HTML SVG Rendering:** Visible content from standard LaTeX fences is compiled with the final document preamble and converted to cached SVG. MathJax continues to handle math outside LaTeX fences.
 
 #### Examples
 

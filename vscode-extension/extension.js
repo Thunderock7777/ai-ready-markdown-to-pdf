@@ -288,9 +288,17 @@ function resolveToolPath(configured, fallbacks) {
  * @returns {Promise<{ stdout: string, stderr: string }>}
  */
 function execFileAsync(cmd, args, opts) {
-  const options = Object.assign({ windowsHide: true, maxBuffer: 32 * 1024 * 1024 }, opts || {});
+  const { timeoutMs, ...rest } = opts || {};
+  const options = Object.assign(
+    {
+      windowsHide: true,
+      maxBuffer: 32 * 1024 * 1024,
+      timeout: typeof timeoutMs === 'number' ? timeoutMs : 60000,
+    },
+    rest
+  );
   return new Promise((resolve, reject) => {
-    cp.execFile(cmd, args, options, (err, stdout, stderr) => {
+    const child = cp.execFile(cmd, args, options, (err, stdout, stderr) => {
       if (err) {
         const detail = (stderr || stdout || err.message || '').trim();
         const wrapped = new Error(`${path.basename(cmd)} failed: ${detail}`);
@@ -300,6 +308,7 @@ function execFileAsync(cmd, args, opts) {
       }
       resolve({ stdout: String(stdout || ''), stderr: String(stderr || '') });
     });
+    if (child.stdin) child.stdin.end();
   });
 }
 
@@ -349,23 +358,22 @@ async function buildWhiteboardHtml(params) {
   const graphPayload = path.join(workDir, `${baseName}_graph.json`);
   const sourceMapPath = path.join(workDir, `${baseName}_source_map.json`);
   const htmlOutput = path.join(workDir, `${baseName}.html`);
-
   const env = Object.assign({}, process.env, {
     MD2PDF_WORKING_DIR: docDir,
+    MD2PDF_CACHE: cacheDir,
     MD2PDF_CACHE_ROOT: cacheDir,
     MD2PDF_CONFIG_DIR: configDir,
     MD2PDF_GRAPH_JSON: '',
     MD2PDF_GRAPH_VENDOR: '',
     MD2PDF_MARKMAP_DIR: '',
     MD2PDF_SOURCE_MAP_JSON: sourceMapPath,
+    MD2PDF_CONFIRM_EXEC: '0',
   });
-  // Remove inherited confirmation overrides so the runner uses its default policy.
-  delete env.MD2PDF_CONFIRM_EXEC;
+  // Remove per-language confirmation overrides so MD2PDF_CONFIRM_EXEC applies uniformly.
   delete env.MD2PDF_CONFIRM_PYTHON;
   delete env.MD2PDF_CONFIRM_C;
   delete env.MD2PDF_CONFIRM_CPP;
   delete env.MD2PDF_CONFIRM_JAVA;
-
   try {
     await execFileAsync(
       pandocPath,
@@ -572,7 +580,10 @@ function transformHtmlForWebview(html, opts) {
     if (/^(https?:|data:|blob:|vscode-resource:|vscode-webview-resource:|#)/i.test(srcVal)) {
       return match;
     }
-    const cleanRel = srcVal.split(/[?#]/)[0];
+    let cleanRel = srcVal.split(/[?#]/)[0];
+    try {
+      cleanRel = decodeURIComponent(cleanRel);
+    } catch (_) {}
     const absImg = path.isAbsolute(cleanRel) ? cleanRel : path.resolve(docDir, cleanRel);
     if (!fs.existsSync(absImg)) return match;
     return `${prefix}${webview.asWebviewUri(vscode.Uri.file(absImg)).toString()}${suffix}`;

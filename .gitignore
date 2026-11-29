@@ -31,6 +31,7 @@ build/
 *.png
 *.html
 *.htm
+*.svg
 !README.md
 !vscode-extension/README.md
 !documentation/

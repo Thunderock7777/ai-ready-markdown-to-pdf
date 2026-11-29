@@ -503,6 +503,12 @@ Version 1.8.9.1 cycle
   Starting count: 0 / 500
 
 Change ledger
+2026-11-30 | Prevent VS Code preview hangs by closing child stdin and wiring a 60s timeout fallback in execFileAsync, pass MD2PDF_CACHE alongside MD2PDF_CACHE_ROOT so cached figures resolve inside localResourceRoots, set MD2PDF_CONFIRM_EXEC=0 for non-interactive preview execution, and URI-decode local image paths in transformHtmlForWebview | source +18 / -5 | 23 / 500 (versioned as 1.8.9.2 PATCH)
+
+Version 1.8.9.2 cycle
+  Starting count: 0 / 500
+
+Change ledger
 After a version increment, add a new cycle header with the new version and
 reset count. Retain prior entries so the progression remains reviewable.
 Documentation-only or regression-fixture-only changes add a ledger entry with

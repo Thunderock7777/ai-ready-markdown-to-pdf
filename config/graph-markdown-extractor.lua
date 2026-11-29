@@ -108,6 +108,32 @@ local function clean_math_for_katex(raw_tex)
   return tex, tag_suffix
 end
 
+local custom_tex_macros = {}
+
+local function register_custom_tex_macros(raw_tex)
+  if not raw_tex or raw_tex == "" then return end
+  for nm in raw_tex:gmatch("\\def%s*\\([A-Za-z@]+)") do custom_tex_macros[nm] = true end
+  for nm in raw_tex:gmatch("\\[egx]?def%s*\\([A-Za-z@]+)") do custom_tex_macros[nm] = true end
+  for nm in raw_tex:gmatch("\\let%s*\\([A-Za-z@]+)") do custom_tex_macros[nm] = true end
+  for nm in raw_tex:gmatch("\\(?:re)?newcommand%*?%s*{?\\([A-Za-z@]+)}?") do custom_tex_macros[nm] = true end
+  for nm in raw_tex:gmatch("\\[A-Za-z]*DocumentCommand%s*{?\\([A-Za-z@]+)}?") do custom_tex_macros[nm] = true end
+  for nm in raw_tex:gmatch("\\DeclareMathOperator%*?%s*{?\\([A-Za-z@]+)}?") do custom_tex_macros[nm] = true end
+  for nm in raw_tex:gmatch("\\DeclarePairedDelimiter[A-Za-z*]*%s*{?\\([A-Za-z@]+)}?") do custom_tex_macros[nm] = true end
+  for nm in raw_tex:gmatch("\\cs_new[A-Za-z_]*:Npn%s*\\([A-Za-z@_]+)") do custom_tex_macros[nm] = true end
+  if raw_tex:match("\\usepackage[^}\n]*{[^}]*physics[^}]*}") then
+    local phys = { "dv", "pdv", "fdv", "grad", "curl", "laplacian", "vb", "va", "vu", "mel", "ev", "expval", "op", "dyad", "ketbra", "braket", "comm", "acomm", "pb", "abs", "norm", "qty", "eval", "Res", "rank", "pv" }
+    for _, nm in ipairs(phys) do custom_tex_macros[nm] = true end
+  end
+end
+
+local function has_custom_tex_macro(tex)
+  if not tex or not next(custom_tex_macros) then return false end
+  for cmd in tex:gmatch("\\([A-Za-z@]+)") do
+    if custom_tex_macros[cmd] then return true end
+  end
+  return false
+end
+
 local function single_inline_to_md(el)
   local tag = el.tag
   if tag == "Str" then
@@ -151,6 +177,9 @@ local function single_inline_to_md(el)
     end
     if #tex > 560 then
       return "[Equation" .. tag_suffix .. "]"
+    end
+    if has_custom_tex_macro(tex) then
+      return safe_code_span(tex) .. tag_suffix
     end
     return "$" .. tex .. "$" .. tag_suffix
   elseif tag == "Link" then
@@ -418,11 +447,16 @@ function Pandoc(doc)
     return counts[jitem]
   end
 
-  local function emit_bullet(depth_offset, text_md, jump, extra_cls, color_hex, item_meta)
+  local active_svg_jump, active_svg_meta, svg_heading_depth = nil, nil, 0
+
+  local function emit_bullet(depth_offset, text_md, jump, extra_cls, color_hex, item_meta, is_svg_heading)
     local txt = trim(text_md)
     if txt == "" then return end
-    local indent_lvl = math.max(0, current_base_indent() + (depth_offset or 0))
-    lines[#lines + 1] = string.rep("  ", indent_lvl) .. "- " .. make_mm_span(txt, jump or active_jump(), extra_cls, color_hex, item_meta)
+    local eff_jump = active_svg_jump or jump or active_jump()
+    local eff_meta = active_svg_meta or item_meta
+    local extra_svg = (active_svg_jump and not is_svg_heading) and svg_heading_depth or 0
+    local indent_lvl = math.max(0, current_base_indent() + (depth_offset or 0) + extra_svg)
+    lines[#lines + 1] = string.rep("  ", indent_lvl) .. "- " .. make_mm_span(txt, eff_jump, extra_cls, color_hex, eff_meta)
   end
 
   local walk_blocks
@@ -494,29 +528,34 @@ function Pandoc(doc)
       elseif b.tag == "Header" then
         local plain = collapse_ws(pandoc.utils.stringify(b.content))
         local md = inlines_to_md(b.content, nil)
-        local key = norm_key(plain)
-        heading_counts[key] = (heading_counts[key] or 0) + 1
-        local h_jump = {
-          jtype = "h",
-          jid = b.identifier or "",
-          jtitle = plain,
-          jidx = heading_counts[key],
-          janc = current_parent_hint()
-        }
         local label = "**" .. (md ~= "" and md or plain) .. "**"
-        if #box_stack > 0 then
-          local top_box = box_stack[#box_stack]
-          while #top_box.sub_headings > 0 and top_box.sub_headings[#top_box.sub_headings].level >= b.level do
-            table.remove(top_box.sub_headings)
-          end
-          emit_bullet(depth_offset, label, h_jump, "wb-mm-heading", nil, nil)
-          top_box.sub_headings[#top_box.sub_headings + 1] = { level = b.level, jump = h_jump, item_counts = {} }
+        if active_svg_jump then
+          emit_bullet(depth_offset, label, active_svg_jump, "wb-mm-heading", nil, active_svg_meta, true)
+          svg_heading_depth = 1
         else
-          while #heading_stack > 0 and heading_stack[#heading_stack].level >= b.level do
-            table.remove(heading_stack)
+          local key = norm_key(plain)
+          heading_counts[key] = (heading_counts[key] or 0) + 1
+          local h_jump = {
+            jtype = "h",
+            jid = b.identifier or "",
+            jtitle = plain,
+            jidx = heading_counts[key],
+            janc = current_parent_hint()
+          }
+          if #box_stack > 0 then
+            local top_box = box_stack[#box_stack]
+            while #top_box.sub_headings > 0 and top_box.sub_headings[#top_box.sub_headings].level >= b.level do
+              table.remove(top_box.sub_headings)
+            end
+            emit_bullet(depth_offset, label, h_jump, "wb-mm-heading", nil, nil)
+            top_box.sub_headings[#top_box.sub_headings + 1] = { level = b.level, jump = h_jump, item_counts = {} }
+          else
+            while #heading_stack > 0 and heading_stack[#heading_stack].level >= b.level do
+              table.remove(heading_stack)
+            end
+            emit_bullet(depth_offset, label, h_jump, "wb-mm-heading", nil, nil)
+            heading_stack[#heading_stack + 1] = { level = b.level, jump = h_jump, item_counts = {} }
           end
-          emit_bullet(depth_offset, label, h_jump, "wb-mm-heading", nil, nil)
-          heading_stack[#heading_stack + 1] = { level = b.level, jump = h_jump, item_counts = {} }
         end
       elseif b.tag == "RawBlock" and (b.format == "latex" or b.format == "tex") then
         local t = trim(b.text)
@@ -587,11 +626,47 @@ function Pandoc(doc)
       elseif b.tag == "BlockQuote" then
         walk_blocks(b.content, depth_offset)
       elseif b.tag == "CodeBlock" then
-        local lang = (b.classes and b.classes[1]) or "code"
+        local lang = ((b.classes and b.classes[1]) or "code"):lower()
+        local attrs = b.attributes or {}
+        local show_attr = tostring(attrs["show"] or ""):lower()
+        local run_attr = tostring(attrs["run"] or ""):lower()
+        local caption_attr = collapse_ws(attrs["caption"] or "")
+        local is_latex_fence = (lang == "latex" or lang == "tex" or lang == "latex_unv" or lang == "tex_unv")
+        local is_exec_fence = (lang == "python" or lang == "c" or lang == "cpp" or lang == "java" or lang == "mermaid" or lang == "mmd")
+
         if lang == "html" or lang == "htm" then
-          local t = collapse_ws(b.attributes and b.attributes["title"] or "Embedded HTML")
+          local t = collapse_ws(attrs["title"] or "Embedded HTML")
           local meta = { jitem = "html", jsnip = t, jlidx = next_item_lidx("html") }
           emit_bullet(depth_offset, "[HTML Tab: " .. t .. "]", active_jump(), "wb-mm-leaf", nil, meta)
+        elseif is_latex_fence and run_attr ~= "false" and show_attr ~= "false" then
+          local raw_tex = b.text or ""
+          register_custom_tex_macros(raw_tex)
+          local visible_tex = raw_tex
+          local doc_b = raw_tex:match("\\begin%s*{document}(.-)\\end%s*{document}")
+          if doc_b then
+            visible_tex = doc_b
+          elseif lang == "latex_unv" or lang == "tex_unv" then
+            visible_tex = ""
+          end
+          visible_tex = trim(visible_tex)
+          if visible_tex ~= "" then
+            local ok_parse, parsed = pcall(pandoc.read, visible_tex, "latex")
+            local svg_jump = active_jump()
+            local svg_meta = { jitem = "diag", jsnip = caption_attr ~= "" and caption_attr or "latex", jlidx = next_item_lidx("diag") }
+            if ok_parse and parsed and parsed.blocks and #parsed.blocks > 0 then
+              local prev_j, prev_m, prev_d = active_svg_jump, active_svg_meta, svg_heading_depth
+              active_svg_jump, active_svg_meta, svg_heading_depth = svg_jump, svg_meta, 0
+              walk_blocks(parsed.blocks, depth_offset)
+              active_svg_jump, active_svg_meta, svg_heading_depth = prev_j, prev_m, prev_d
+            else
+              local lbl = "[latex_svg]" .. (caption_attr ~= "" and (": " .. caption_attr) or "")
+              emit_bullet(depth_offset, lbl, svg_jump, "wb-mm-leaf", nil, svg_meta)
+            end
+          end
+        elseif (is_exec_fence or is_latex_fence) and show_attr ~= "true" then
+          local lbl = "[" .. lang .. "_code]" .. (caption_attr ~= "" and (": " .. caption_attr) or "")
+          local meta = { jitem = "code", jsnip = caption_attr, jlidx = next_item_lidx("code") }
+          emit_bullet(depth_offset, lbl, active_jump(), "wb-mm-leaf", nil, meta)
         else
           local first_line = ""
           for ln in (b.text or ""):gmatch("[^\r\n]+") do

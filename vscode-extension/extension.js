@@ -473,6 +473,44 @@ async function buildWhiteboardHtml(params) {
 }
 
 /**
+ * Extracts raw Mermaid/mmd fence bodies from source text in document order
+ * so `<embed src="...pdf">` placeholders can be rendered as SVGs in VS Code Webview.
+ * @param {string} text
+ * @returns {string[]}
+ */
+function extractMermaidSources(text) {
+  if (typeof text !== 'string' || !text) return [];
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let inMermaid = false;
+  let fenceLen = 0;
+  let buf = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!inMermaid) {
+      const m = line.match(/^\s*(`{3,})\s*(mermaid|mmd)\b(.*)$/i);
+      if (m && !/\brun\s*=\s*false\b/i.test(m[3] || '')) {
+        inMermaid = true;
+        fenceLen = m[1].length;
+        buf = [];
+      }
+    } else {
+      const close = line.match(/^\s*(`{3,})\s*$/);
+      if (close && close[1].length >= fenceLen) {
+        out.push(buf.join('\n'));
+        inMermaid = false;
+        fenceLen = 0;
+        buf = [];
+      } else {
+        buf.push(line);
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * Rewrites generated HTML so CSS, viewer JS, Markmap vendor files, and local images
  * load via `webview.asWebviewUri(...)` with a compatible CSP header, and injects
  * the VS Code refresh + bidirectional scroll-sync script.
@@ -540,6 +578,25 @@ function transformHtmlForWebview(html, opts) {
     return `${prefix}${webview.asWebviewUri(vscode.Uri.file(absImg)).toString()}${suffix}`;
   });
 
+  // Replace Mermaid <embed src="...pdf"> outputs with client-side Mermaid blocks
+  // because VS Code Webviews do not render embedded PDFs.
+  const mermaidSources = Array.isArray(opts.mermaidSources) ? opts.mermaidSources : [];
+  let mermaidIdx = 0;
+  let hasMermaidBlocks = false;
+  if (mermaidSources.length > 0) {
+    const escHtml = (s) =>
+      String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    out = out.replace(/<embed\b[^>]*\bsrc=["'][^"']*fence_[^"']*\.pdf["'][^>]*\/?>/gi, (match) => {
+      if (mermaidIdx >= mermaidSources.length) return match;
+      hasMermaidBlocks = true;
+      const code = mermaidSources[mermaidIdx++];
+      return `<pre class="mermaid wb-mermaid-diagram">${escHtml(code)}</pre>`;
+    });
+  }
+
   // Inject CSP meta tag at the start of <head> for MathJax + local scripts + KaTeX fonts.
   const cspPolicy = [
     `default-src 'none'`,
@@ -556,8 +613,8 @@ html { scroll-behavior: auto !important; }
 body { padding-top: 12px !important; }
 #floatingToolbar, #wbSaveAsModal { display: none !important; }
 </style>\n`;
-  out = out.replace(/<head([^>]*)>/i, `<head$1>\n${cspMeta}`);
-  out = out.replace(/<\/head>/i, `${previewCss}</head>`);
+  out = out.replace(/<head([^>]*)>/i, (m) => `${m}\n${cspMeta}`);
+  out = out.replace(/<\/head>/i, (m) => `${previewCss}${m}`);
 
   const sourceData = opts.sourceAnchors || { anchors: [], boxes: [], codeSpans: [] };
   const bridgePayload = JSON.stringify({
@@ -636,14 +693,15 @@ body { padding-top: 12px !important; }
       if (sa.kind === 'box') {
         var bMeta = meta.boxes && meta.boxes[sa.boxIdx];
         if (bMeta && bMeta.parentIdx === scopeBoxIdx) srcAnchors.push(sa);
-      } else if (sa.kind === 'h' && sa.boxIdx === scopeBoxIdx) {
+      } else if ((sa.kind === 'h' || sa.kind === 'latex') && sa.boxIdx === scopeBoxIdx) {
         srcAnchors.push(sa);
       }
     }
 
-    var els = root.querySelectorAll('h1, h2, h3, h4, h5, h6, details.marginbox, details.tcolorbox, details.vbox');
+    var els = root.querySelectorAll('h1, h2, h3, h4, h5, h6, details.marginbox, details.tcolorbox, details.vbox, img[alt="wb-latex-svg"]');
     var domBoxesByIdx = {};
     var domHeadings = [];
+    var domSvgs = [];
     for (var i = 0; i < els.length; i += 1) {
       var el = els[i];
       if (!el || el.offsetParent === null) continue;
@@ -665,6 +723,18 @@ body { padding-top: 12px !important; }
             : Math.max(yB, Math.min(maxScroll, rectB.bottom + window.scrollY - 12));
           domBoxesByIdx[bIdx] = { top: yB, bottom: yBottom, open: !!el.open };
         }
+      } else if (el.tagName === 'IMG') {
+        if (el.closest && el.closest('details.marginbox, details.tcolorbox, details.vbox')) {
+          continue;
+        }
+        var rectS = el.getBoundingClientRect();
+        var yS = isModal
+          ? Math.max(0, Math.min(maxScroll, currentScroll + (rectS.top - containerTop) - 8))
+          : Math.max(0, Math.min(maxScroll, rectS.top + window.scrollY - 12));
+        var ySBot = isModal
+          ? Math.max(yS, Math.min(maxScroll, currentScroll + (rectS.bottom - containerTop) - 8))
+          : Math.max(yS, Math.min(maxScroll, rectS.bottom + window.scrollY - 12));
+        domSvgs.push({ top: yS, bottom: ySBot });
       } else {
         if (el.closest && el.closest('details.marginbox, details.tcolorbox, details.vbox')) {
           continue;
@@ -678,6 +748,7 @@ body { padding-top: 12px !important; }
     }
 
     var hCursor = 0;
+    var svgCursor = 0;
     for (var k = 0; k < srcAnchors.length; k += 1) {
       var item = srcAnchors[k];
       if (item.kind === 'box' && domBoxesByIdx[item.boxIdx]) {
@@ -693,6 +764,15 @@ body { padding-top: 12px !important; }
           if (boxPos.bottom >= anchors[anchors.length - 1].y && endAnchorLine > anchors[anchors.length - 1].line) {
             anchors.push({ line: endAnchorLine, y: boxPos.bottom });
           }
+        }
+      } else if (item.kind === 'latex' && svgCursor < domSvgs.length) {
+        var svgPos = domSvgs[svgCursor++];
+        if (svgPos.top >= anchors[anchors.length - 1].y && item.line > anchors[anchors.length - 1].line) {
+          anchors.push({ line: item.line, y: svgPos.top });
+        }
+        var endSvgLine = Math.min(endLine, (item.endLine || item.line) + 1);
+        if (svgPos.bottom >= anchors[anchors.length - 1].y && endSvgLine > anchors[anchors.length - 1].line) {
+          anchors.push({ line: endSvgLine, y: svgPos.bottom });
         }
       } else if (item.kind === 'h') {
         var targetText = item.text || '';
@@ -889,9 +969,21 @@ body { padding-top: 12px !important; }
     document.body.appendChild(btn);
   }
 
+  function initMermaidDiagrams() {
+    if (!window.mermaid) return;
+    var isDark = document.body && (document.body.classList.contains('vscode-dark') || document.body.classList.contains('vscode-high-contrast'));
+    try {
+      window.mermaid.initialize({ startOnLoad: false, theme: isDark ? 'dark' : 'default' });
+      if (typeof window.mermaid.run === 'function') {
+        window.mermaid.run({ querySelector: '.wb-mermaid-diagram' });
+      }
+    } catch (e) {}
+  }
+
   function onReady() {
     tagBoxIndices();
     syncVsCodeTheme();
+    initMermaidDiagrams();
     injectRefreshButton();
     if (typeof MutationObserver === 'function' && document.body) {
       new MutationObserver(syncVsCodeTheme).observe(document.body, { attributes: true, attributeFilter: ['class'] });
@@ -914,8 +1006,15 @@ body { padding-top: 12px !important; }
   }
 })();
 </script>\n`;
-  out = out.replace(/<\/body>/i, `${syncScript}</body>`);
-
+  const mermaidScript = hasMermaidBlocks
+    ? `<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>\n`
+    : '';
+  const bodyCloseIdx = out.toLowerCase().lastIndexOf('</body>');
+  if (bodyCloseIdx !== -1) {
+    out = out.slice(0, bodyCloseIdx) + mermaidScript + syncScript + out.slice(bodyCloseIdx);
+  } else {
+    out += mermaidScript + syncScript;
+  }
   return out;
 }
 
@@ -1093,6 +1192,7 @@ async function openOrUpdatePreview(doc, context) {
       initialTopLine: getVisibleTopLine(doc.uri),
       totalLines: doc.lineCount || 1,
       sourceAnchors: sourceMap,
+      mermaidSources: extractMermaidSources(docText),
     });
   } catch (err) {
     if (!activePanels.has(key) || entry.buildSeq !== seq) return;

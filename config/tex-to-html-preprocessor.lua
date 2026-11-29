@@ -1,9 +1,9 @@
 -- ======================================================================
 --  tex-to-html-preprocessor.lua
 --  Preprocesses LaTeX source for Pandoc HTML generation by converting
---  vector graphics environments (tikzpicture, circuitikz, etc.) and
---  arbitrary complex LaTeX in \begin{htmlsvg}...\end{htmlsvg} into
---  cached standalone SVGs via XeLaTeX + dvisvgm.
+--  rendered LaTeX fence bodies, vector graphics environments (tikzpicture,
+--  circuitikz, etc.), and explicit htmlsvg blocks into cached SVGs via
+--  XeLaTeX + dvisvgm.
 -- ======================================================================
 
 local input_path = arg[1]
@@ -48,38 +48,15 @@ if not content then
   os.exit(1)
 end
 
--- Extract preamble definitions to supply to the standalone snippet
-local function extract_preamble_defs(tex)
-  local doc_start = tex:find("\\begin%s*{document}")
-  local preamble = doc_start and tex:sub(1, doc_start - 1) or tex
-  local defs = {}
-
-  for m in preamble:gmatch("\\definecolor%s*%b{}%s*%b{}%s*%b{}") do
-    defs[#defs + 1] = m
-  end
-  for m in preamble:gmatch("\\usetikzlibrary%s*%b{}") do
-    defs[#defs + 1] = m
-  end
-  for m in preamble:gmatch("\\usepgfplotslibrary%s*%b{}") do
-    defs[#defs + 1] = m
-  end
-  for m in preamble:gmatch("\\pgfplotsset%s*%b{}") do
-    defs[#defs + 1] = m
-  end
-  for m in preamble:gmatch("\\tikzset%s*%b{}") do
-    defs[#defs + 1] = m
-  end
-  for m in preamble:gmatch("\\DeclareMathOperator%*?%s*\\[%w_]+%s*%b{}") do
-    defs[#defs + 1] = m
-  end
-  for m in preamble:gmatch("\\DeclarePairedDelimiter%*?%s*\\[%w_]+%s*%b{}%s*%b{}") do
-    defs[#defs + 1] = m
-  end
-
-  return table.concat(defs, "\n")
+-- Reuse the exact preamble produced from custom.tex and the latex_unv fence.
+local document_start = content:find("\\begin%s*{document}")
+local document_preamble = document_start and content:sub(1, document_start - 1) or "\\documentclass{article}\n"
+local first_package = document_preamble:find("\\usepackage")
+if first_package then
+  document_preamble = document_preamble:sub(1, first_package - 1)
+    .. "\\def\\pgfsysdriver{pgfsys-dvisvgm.def}\n"
+    .. document_preamble:sub(first_package)
 end
-
-local extra_preamble = extract_preamble_defs(content)
 
 local GREEK_UPPER = {
   [0]="\\mathbf{A}", [1]="\\mathbf{B}", [2]="\\boldsymbol{\\Gamma}", [3]="\\boldsymbol{\\Delta}", [4]="\\mathbf{E}",
@@ -271,31 +248,11 @@ end
 
 local function render_snippet_to_svg(snippet_body, env_name)
   snippet_body = normalize_math_unicode(snippet_body)
-  local full_tex = [[
-\documentclass[preview,border=2pt,varwidth]{standalone}
-\def\pgfsysdriver{pgfsys-dvisvgm.def}
-\usepackage{mathtools,amsmath,amssymb,amsfonts,bm}
-\IfFileExists{physics.sty}{\usepackage{physics}}{}
-\providecommand{\Bra}[1]{\left\langle #1\right|}
-\providecommand{\Ket}[1]{\left|#1\right\rangle}
-\providecommand{\Braket}[1]{\left\langle #1\right\rangle}
-\providecommand{\set}[1]{\left\{#1\right\}}
-\providecommand{\Set}[1]{\left\{#1\right\}}
-\usepackage{xcolor}
-\usepackage{graphicx}
-\usepackage{tikz}
-\usepackage{pgfplots}
-\pgfplotsset{compat=1.18}
-\usetikzlibrary{arrows.meta,calc,positioning,shapes,decorations.pathmorphing,decorations.pathreplacing}
-\IfFileExists{circuitikz.sty}{\usepackage{circuitikz}}{}
-\IfFileExists{chemfig.sty}{\usepackage{chemfig}}{}
-\IfFileExists{quantikz.sty}{\usepackage{quantikz}}{}
-\IfFileExists{forest.sty}{\usepackage{forest}}{}
-\IfFileExists{tikz-cd.sty}{\usepackage{tikz-cd}}{}
-\usepackage{booktabs,multirow,array}
-\IfFileExists{colortbl.sty}{\usepackage{colortbl}}{}
-\IfFileExists{diagbox.sty}{\usepackage{diagbox}}{}
-]] .. extra_preamble .. "\n\\begin{document}\n" .. snippet_body .. "\n\\end{document}\n"
+  local full_tex = document_preamble
+    .. "\n\\usepackage[active,tightpage]{preview}\n"
+    .. "\\begin{document}\n\\pagestyle{empty}\n\\begin{preview}\n"
+    .. snippet_body
+    .. "\n\\end{preview}\n\\end{document}\n"
 
   local hash = md5 and md5.sumhexa(full_tex) or tostring(#full_tex)
   local svg_filename = "svg_" .. hash .. ".svg"
@@ -477,7 +434,7 @@ local function process_environments(tex)
         if should_convert then
           local svg_path = render_snippet_to_svg(snippet_body, env)
           if svg_path then
-            chunks[#chunks + 1] = string.format("\n\\begin{center}\\includegraphics{%s}\\end{center}\n", svg_path)
+            chunks[#chunks + 1] = string.format("\n\\begin{center}\\includegraphics[alt=wb-latex-svg]{%s}\\end{center}\n", svg_path)
           else
             chunks[#chunks + 1] = full_block
           end
@@ -686,6 +643,11 @@ processed = process_inline_htmlsvg(processed)
 processed = process_display_math(processed)
 processed = process_inline_math(processed)
 processed = unwrap_highlighting_blocks(processed)
+-- Pandoc's LaTeX reader drops enumerate start counters when this default label
+-- override is present. Remove it in the HTML-only intermediate so setcounter
+-- values survive parsing and become <ol start="N"> in the HTML writer.
+processed = processed:gsub("\\def\\labelenumi%s*{%s*\\arabic%s*{enumi}%s*%.%s*}", "")
+processed = processed:gsub("%% MD2PDF_LATEX_UNV_PREAMBLE_START.*%% MD2PDF_LATEX_UNV_PREAMBLE_END\r?\n?", "")
 
 if not write_file(output_path, processed) then
   io.stderr:write("[tex-to-html-preprocessor] Error: cannot write output file: " .. output_path .. "\n")

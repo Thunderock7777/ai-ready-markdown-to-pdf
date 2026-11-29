@@ -49,8 +49,10 @@ build exists.
    whitespace, applies maxlines, optionally adds OUTPUT_LABEL, and verifies
    each figure still exists before creating an Image. If no captured figure
    is available, img may supply a legacy local image.
-8. Pasted full-document LaTeX preamble commands rescued by render_latex are
-   appended to existing header-includes by add_latex_preamble.
+8. Remaining declarations from the accepted `latex_unv` fence are included in
+   the generated document preamble after template-managed duplicates are
+   removed. Standard `latex` fences use their restricted import-only preamble
+   rule.
 9. Pandoc(doc) returns the updated document to Pandoc for LaTeX generation.
    XeLaTeX is invoked later by compile.bat.
 
@@ -115,37 +117,27 @@ LaTeX spec
   latex and tex aliases resolve to render_latex. It has no executable and its
   source is converted to raw LaTeX blocks. It is not run by a shell.
 
-LaTeX extraction policy tables
-  SCAFFOLDING_MACROS:
-    maketitle tableofcontents title author date @title @author @date (redefinition
-    triggers automatic run=false demotion to a syntax-highlighted code block)
-  DEF_NAMES:
-    newcommand renewcommand providecommand DeclareRobustCommand
-  FONT_FAMILY_COMMANDS:
-    newfontfamily renewfontfamily setfontfamily providefontfamily
-    newfontface renewfontface setfontface providefontface (fontspec family/face
-    definitions rescued from preamble deletion and retained in local_cmds)
-  PRIMITIVE_DEFS:
-    def gdef edef (plus \let; low-level TeX definition and assignment primitives
-    rescued from preamble deletion and retained in local_cmds)
-  TEMPLATE_THEOREMS:
-    theorem lemma proposition corollary definition example remark
-  SIMPLE_PREAMBLE:
-    usetikzlibrary usepgfplotslibrary usepgflibrary pgfplotsset tikzset
-    sisetup theoremstyle newunicodechar
-  THREE_ARG_PREAMBLE:
-    NewDocumentCommand DeclareDocumentCommand
-  SKIP_PACKAGES and SKIP_PACKAGE_NAMES:
-    inputenc fontenc fontspec geometry hyperref babel polyglossia lmodern
-    microtype fancyhdr parskip graphicx xcolor amsmath amssymb amsfonts
-    amsthm mathtools physics braket tikz pgf pgfplots booktabs longtable
-    array float caption fvextra xurl soul etoolbox newunicodechar
-    unicode-math bm cancel mhchem placeins multirow calc footnotehyper
-    textcomp mathrsfs bookmark color siunitx circuitikz tcolorbox algorithm
-    algpseudocode chemfig subcaption listings enumitem adjustbox
-    pgfplotstable tikz-cd footnote.
-    This runner copy belongs to its separate full-LaTeX-preamble parser; keep
-    it aligned with both the normalizer list and config\custom.tex.
+LaTeX fence policy
+  latex_unv / tex_unv:
+    Accepts one universal preamble fence. Removes \documentclass, package
+    imports managed by config\custom.tex, and supported declarations already
+    provided by that template. Remaining preamble commands are kept in order.
+    Content after \begin{document}, when present, is rendered as body content.
+  latex / tex:
+    Removes managed package imports and template-provided declarations. Package
+    and library imports may occur before \begin{document}; any other preamble
+    command left after cleanup demotes the block to run=false. Body snippets are
+    rendered in a local TeX group.
+  Template registry:
+    The runner reads MD2PDF_TEMPLATE_PATH (set by compile.bat) to scan the active
+    custom.tex. It derives package and declaration names from the template rather
+    than maintaining a parallel package skip-list. For \IfFileExists branches,
+    kpsewhich selects the active branch when available; otherwise both branches
+    are considered. It recognizes common direct declaration syntax, not every
+    possible TeX macro expansion.
+  Template-owned title/TOC scaffolding:
+    Supported occurrences and definitions of title, author, date, maketitle,
+    and tableofcontents are stripped from LaTeX fence content.
 
 Cache root and naming
   MD2PDF_CACHE selects the cache directory. If unset, the runner uses TEMP,
@@ -165,11 +157,7 @@ Other file-scope variables
   LANGS              language alias -> specification map.
   COMPILER_FINGERPRINTS memo table indexed by spec.id .. ":" .. exe string.
   PY_TEMPLATE        Python wrapper source used by the Python specification.
-  DEF_NAMES          definitions retained by full-document LaTeX extraction.
-  SKIP_PACKAGE_NAMES readable package-name list; SKIP_PACKAGES is its set.
-  TEMPLATE_THEOREMS  theorem environment names already supplied by custom.tex.
-  SIMPLE_PREAMBLE    one-argument settings/declarations eligible for rescue.
-  THREE_ARG_PREAMBLE command forms requiring three brace arguments.
+  Template scan state  package and declaration names found in active custom.tex.
   ERR_LINES          maximum traceback tail retained in a rendered error.
   OUTPUT_LABEL       label printed above captured stdout; empty disables it.
 These are initialized once when Pandoc loads the filter. Per-document data,
@@ -398,85 +386,15 @@ Function reference: utilities and cache
     overwrite a target whose current content differs from the recorded
     output.
 
-Function reference: registration and LaTeX recovery
---------------------------------------------------
-  lua_quote(path) -> quoted string
-    Uses Lua %q quoting; default executable-language path quoting.
-  register(spec)
-    Validates executable specs, fills quote/label defaults, hashes the
-    template, and maps all aliases to the same spec in LANGS. Render-only
-    specs bypass executable-field validation.
-  skip_space(text, index) -> next nonspace index
-    Returns the first non-whitespace position or #text+1.
-  match_group(text, index, open, close) -> closing index or nil
-    Finds balanced nested braces/brackets while skipping escaped characters.
-  in_comment(text, position) -> boolean
-    Checks whether a LaTeX command position is after a percent that is not
-    directly preceded by a backslash on its current line.
-  extract_commands(preamble) -> command list
-    Scans the part before begin{document}; ignores commented commands,
-    extracts the explicitly supported command definitions/settings, skips
-    template-managed packages and template theorem names, and upgrades
-    extracted \newcommand to \DeclareRobustCommand. It uses DEF_NAMES,
-    FONT_FAMILY_COMMANDS, SKIP_PACKAGES, SIMPLE_PREAMBLE, THREE_ARG_PREAMBLE, and
-    TEMPLATE_THEOREMS as policy tables.
-    DEF_NAMES accepts newcommand, renewcommand, providecommand, and
-    DeclareRobustCommand, including starred spellings for the command forms
-    where the parser allows a star. It handles a command name in a brace group
-    or a control-sequence token, then optional bracket groups and a required
-    brace-balanced body.
-    FONT_FAMILY_COMMANDS accepts newfontfamily, renewfontfamily, setfontfamily,
-    providefontfamily, newfontface, renewfontface, setfontface, and providefontface,
-    preserving fontspec family and face declarations for local execution.
-    PRIMITIVE_DEFS accepts def, gdef, and edef (alongside \let), parsing control sequences,
-    optional parameter text, and balanced replacement bodies into local_cmds.
-    SIMPLE_PREAMBLE accepts usetikzlibrary, usepgfplotslibrary,
-    usepgflibrary, pgfplotsset, tikzset, sisetup, theoremstyle,
-    newunicodechar, hypersetup, and mathtoolsset.
-    PAIR_DELIM recognizes DeclarePairedDelimiter (2 delimiter groups),
-    DeclarePairedDelimiterX (3 delimiter/body groups), and DeclarePairedDelimiterXPP
-    (5 pre/delim/post/body groups), accepting both braced and unbraced targets with
-    an optional [num] argument specification.
-    Additional recognized commands are usepackage, DeclareMathOperator,
-    newtheorem, newenvironment, NewDocumentCommand,
-    and DeclareDocumentCommand. The parser advances past a successfully
-    parsed command, so it can recover multiple definitions from a preamble.
-    For usepackage, it retains an optional [options] group and filters each
-    comma-separated package against SKIP_PACKAGES. For newtheorem it supports
-    optional parent-counter and subordinate reset-counter ([section]) arguments,
-    skipping the template's predefined environment names. For newenvironment it
-    supports optional argument-count and default-value groups and requires both begin/end bodies.
-    NewDocumentCommand and DeclareDocumentCommand require all three groups.
-  get_global_command_target(cmd) -> target string or nil
-    Identifies the unique target name for commands that have global or document-wide scope
-    (\DeclareMathOperator, \DeclarePairedDelimiter, \DeclarePairedDelimiterX,
-    \DeclarePairedDelimiterXPP, \newunicodechar, \newtheorem) to detect
-    and prevent cross-fence naming collisions.
-  render_latex(CodeBlock, class, preamble, global_defs) -> Pandoc blocks
-    Optionally shows source when show=true. For full documents (with begin/end document),
-    extracts preamble commands: package and library imports (\usepackage, \usetikzlibrary, etc.),
-    preamble declarations (\DeclareMathOperator, \newunicodechar, \DeclarePairedDelimiter,
-    \DeclarePairedDelimiterX, \DeclarePairedDelimiterXPP, \newtheorem, \theoremstyle,
-    \hypersetup, \mathtoolsset) are automatically hoisted to the document preamble (header-includes),
-    while macro definitions, low-level TeX primitives (\def, \gdef, \edef, \let), font family commands
-    (\newfontfamily, \newfontface, etc.), and custom environments stay strictly local to the block body
-    rather than leaking globally. Hoisted \DeclareMathOperator and all \DeclarePairedDelimiter variants
-    are safely prefixed with \let\cmd\relax to prevent clashes with pre-existing template or kernel
-    operators/delimiters (\Tr, \Pr, \Re, \abs, \norm, physics.sty macros, etc.).
-    Cross-fence collision protection: if any block attempts to define or redefine a global command
-    target (via \DeclareMathOperator, \DeclarePairedDelimiter, \newunicodechar, \newtheorem) or imports
-    a package with conflicting options compared to an earlier block, render_latex emits a console
-    warning and returns nil, automatically demoting the conflicting block to a syntax-highlighted
-    code listing (run=false).
-    For snippets with no full-document delimiter, it emits source directly. In all cases, enforces
-    Universal Code Fence Isolation by wrapping the emitted body in
-    {\begingroup\n ... \n\par\endgroup}, ensuring that definitions, colors, font sizes,
-    lengths, and counter modifications remain strictly isolated to the block and cannot
-    leak to outer Markdown prose or subsequent fences. If usepackage or documentclass appears
-    in a snippet without begin{document}, it emits a console warning and returns nil, automatically
-    demoting the block to a syntax-highlighted code listing (run=false) to prevent fatal document
-    compilation crashes. Source display is opt-in for LaTeX (show=true). Redefinitions of document
-    scaffolding macros trigger automatic demotion to a code listing (run=false).
+Current LaTeX processing
+------------------------
+The earlier command-extraction and cross-fence conflict design described in
+older revisions of this guide no longer matches the runner. The current policy
+is summarized under “LaTeX fence policy” above: the runner reads template
+packages and declarations from active `custom.tex`, removes supported
+duplicates and title/TOC scaffolding, treats `latex_unv` as the universal
+preamble path, and demotes unsupported remaining preamble content in standard
+`latex` fences. Keep this summary aligned with `config\code-fence-runner.lua`.
 
 Function reference: execution and rendering
 --------------------------------------------

@@ -108,8 +108,8 @@ The text right here is normal black text, proving that group isolation prevented
 \end{document}
 ```
 
-### 3.5. Scaffolding Macro Protection (Failure Resilience)
-The block below attempts to redefine `\maketitle`. The pipeline automatically detects this destructive redefinition and safely demotes the block to a syntax-highlighted code listing (`run=false`) rather than breaking the XeLaTeX document build:
+### 3.5. Template-Owned Title Scaffolding
+Copied document scaffolding is stripped because the shared template owns title and table-of-contents rendering. The title commands below are ignored by the LaTeX fence processor; they do not replace the template's title behavior:
 
 ```latex
 \renewcommand{\maketitle}{%
@@ -117,10 +117,10 @@ The block below attempts to redefine `\maketitle`. The pipeline automatically de
 }
 ```
 
-### 3.6. Preamble Hoisting, Delimiter Safety & Low-Level TeX Primitives
-Preamble-only declarations like `\DeclareMathOperator` and `\DeclarePairedDelimiter` are hoisted to the document preamble, guarded by `\let\cmd\relax` against template and kernel collisions. Low-level TeX primitives (`\def`, `\let`), font family declarations (`\newfontfamily`, `\newfontface`), and macros remain strictly local to this fence:
+### 3.6. Universal Preamble and Template Duplicate Filtering
+Use `latex_unv` for document-wide declarations. Imports and declarations already provided by `custom.tex` are removed before the remaining preamble is added to the generated document. The example defines distinct names so these declarations remain available to its body:
 
-```latex
+```latex_unv
 \documentclass{article}
 \usepackage{amsmath}
 \usepackage{mathtools}
@@ -132,18 +132,18 @@ Preamble-only declarations like `\DeclareMathOperator` and `\DeclarePairedDelimi
 \newcommand{\CompiledScopedTag}{\textbf{[Isolated Macro]}}
 \begin{document}
 Hoisted operator and delimiter: \(\CompiledTrace(M) = \CompiledNorm{v}\).
-Scoped font, def primitive, and local tag: {\CompiledSansFont \CompiledScopedTag\ \(\CompiledReal\) and \(\CompiledOldTheta\).}
+Font and macro declarations remain available to the body: {\CompiledSansFont \CompiledScopedTag\ \(\CompiledReal\) and \(\CompiledOldTheta\).}
 \end{document}
 ```
 
-### 3.7. Cross-Fence Global Command Conflict Protection (Automatic Demotion)
-The block below attempts to redeclare `\CompiledTrace` which was already declared globally in Section 3.6. The pipeline catches the duplicate global declaration across fences, demotes this block to a code listing (`run=false`), and issues a console warning without failing the document build:
+### 3.7. Standard LaTeX Fence Preamble Boundary
+Standard `latex` fences allow package and library imports before `\begin{document}`. Other preamble declarations must go in `latex_unv`; if one remains in a standard fence, the runner displays the source as a `run=false` listing instead of passing the unsupported preamble to XeLaTeX:
 
 ```latex
 \documentclass{article}
-\DeclareMathOperator{\CompiledTrace}{Tr}
+\newcommand{\CompiledTrace}{Tr}
 \begin{document}
-This body will not render because duplicate global command triggers demotion to run=false.
+This body is shown as source because the standard latex fence contains a custom preamble definition.
 \end{document}
 ```
 

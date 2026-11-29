@@ -1817,7 +1817,8 @@
       if (jitem === 'tbl') return tag === 'TABLE';
       if (jitem === 'html') return !!(el.classList && el.classList.contains('wb-html-card'));
       if (jitem === 'diag') {
-        return tag === 'FIGURE' || (tag === 'IMG' && (el.getAttribute('src') || '').indexOf('data:image/svg+xml') === 0);
+        var srcAttr = el.getAttribute('src') || '';
+        return tag === 'FIGURE' || tag === 'EMBED' || (tag === 'IMG' && (srcAttr.indexOf('data:image/svg+xml') === 0 || /\.svg(?:$|[?#])/i.test(srcAttr)));
       }
       return false;
     }
@@ -1852,6 +1853,20 @@
             walkChildrenCollecting(c);
           }
         }
+      }
+
+      if (containerInfo.kind === 'top') {
+        var bKids = document.body ? document.body.children : [];
+        for (var t = 0; t < bKids.length; t++) {
+          var bc = bKids[t];
+          var bTag = (bc.tagName || '').toUpperCase();
+          if (/^H[1-6]$/.test(bTag)) break;
+          if (bTag === 'DETAILS' || bTag === 'SCRIPT' || bTag === 'STYLE' || bTag === 'HEADER') continue;
+          if (bc.id && (bc.id === 'floatingToolbar' || bc.id === 'wbGraphWorkspace' || bc.id === 'wbTocDrawer' || bc.id === 'wbBoxModalBackdrop' || bc.id === 'viewerCompatWarning' || bc.id === 'wbCdnOfflineBanner' || bc.id === 'wbSaveAsModal' || bc.id === 'wbUnsavedPopup')) continue;
+          if (matchesItemType(bc, jitem)) out.push(bc);
+          if (bTag !== 'PRE' && bTag !== 'TABLE') walkChildrenCollecting(bc);
+        }
+        return out;
       }
 
       if (containerInfo.kind === 'box') {
@@ -1909,7 +1924,7 @@
     }
 
     function resolveItemInsideContainer(containerInfo, wb) {
-      if (!wb || !wb.jitem || !containerInfo || containerInfo.kind === 'top') return null;
+      if (!wb || !wb.jitem || !containerInfo) return null;
       var candidates = collectScopeItems(containerInfo, wb.jitem);
       if (!candidates || !candidates.length) return null;
 

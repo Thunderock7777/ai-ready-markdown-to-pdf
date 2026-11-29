@@ -69,6 +69,7 @@ After a behavior, feature, bug-fix, or architecture change:
    - README.md: Root entry point, quick start, feature summary, current version number, and code fence options.
    - documentation\rendering-rules.md: Master language rendering reference, TeX group isolation guarantees, and execution models across all supported languages.
    - documentation\installation-and-usage.md: Setup prerequisites, CLI commands, workflow rules of thumb, and beginner-to-advanced usage guidelines.
+   - documentation\tex-package-resolution.md: Missing-file classification, TeX distribution manager selection, package prompts, and recovery limits.
    - documentation\workflow-architecture.md: Pipeline stages, filter execution order, multi-pass compilation, error annotator recovery, and persistence architecture.
    - documentation\markdown-normalizer-architecture.md: Text cleaning passes, Unicode symbol normalization, citation resolution, and AST mutation contracts for markdown-normalizer.lua.
    - documentation\code-fence-runner-architecture.md: Code execution, language dispatch, policy tables, wrapper synthesis, and cache hash specifications for code-fence-runner.lua.
@@ -487,6 +488,12 @@ Change ledger
   2026-11-28 | Preserve explicit ordered-list starts in the HTML LaTeX-reader pass | source +4 / -0 | 57 / 500 (versioned as 1.8.8.1 PATCH)
 
 Version 1.8.8.1 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-11-29 | Template-aware LaTeX fence filtering, duplicate-definition protection, title/TOC cleanup, and failure-triggered TeX package diagnosis and recovery | source +1852 / -4 | 1856 / 500 (cycle limit exceeded, released as v1.8.9 PATCH)
+
+Version 1.8.9 cycle
   Starting count: 0 / 500
 
 Change ledger

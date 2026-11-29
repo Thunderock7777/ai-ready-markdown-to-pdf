@@ -1,6 +1,8 @@
 # Python
 __pycache__/
 *.py[cod]
+export_repo.py
+!rendering_tex.py
 .venv/
 venv/
 
@@ -35,3 +37,8 @@ build/
 *.vscode/
 *.exe/
 *.agents/
+*.json
+
+# Keep configuration assets visible to Git, regardless of file type.
+!config/
+!config/**

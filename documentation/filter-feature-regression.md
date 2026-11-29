@@ -220,16 +220,15 @@ inside a tikzpicture are intentionally not globalized:
   \node[regression node] {TikZ works};
 \end{tikzpicture}
 
-A complete LaTeX fence keeps its document body and rescues recognized
-preamble definitions. Packages and preamble-only declarations (\DeclareMathOperator,
-\DeclarePairedDelimiter, \newunicodechar) are hoisted to the document preamble,
-with \DeclareMathOperator and \DeclarePairedDelimiter protected by \let\cmd\relax against kernel collisions.
-Macros, low-level TeX primitives (\def, \let), custom environments, and font family commands (\newfontfamily, \newfontface)
-remain strictly local to the {\begingroup ... \par\endgroup} scope. Duplicate or
-template-managed packages are skipped. Redefining global commands across fences
-automatically demotes the block to a syntax-highlighted code listing (run=false).
+Use `latex_unv` when a complete LaTeX paste includes document-wide preamble
+definitions. The runner removes template-managed packages and supported
+declarations already present in `custom.tex`, strips template-owned title/TOC
+scaffolding, and retains other universal declarations in source order. This is
+template duplicate filtering, not general cross-fence conflict detection.
+Standard `latex` fences are for snippets and package/library imports; any other
+remaining preamble command is shown as a `run=false` listing.
 
-```{.latex}
+```{.latex_unv}
 \documentclass{article}
 \usepackage[detect-all]{siunitx}
 \newfontfamily\RegressionSans{Noto Sans}[Scale=0.9]

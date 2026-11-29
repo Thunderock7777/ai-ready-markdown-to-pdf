@@ -42,8 +42,9 @@ Keep this folder structure together:
 The documentation\ folder contains the workflow guides and regression fixture; it is
 not a required location for your own notes. Keep personal input files wherever
 convenient. The generated PDF is saved beside the first input file; compiling a
-file from documentation\ puts its PDF there. The config folder contains only the
-template and filters.
+file from documentation\ puts its PDF there. The config folder contains the
+template, Lua filters, and the package-resolution helper used after supported
+XeLaTeX missing-file errors.
 
 Required tool files: compile.bat and setup.bat in the root, plus custom.tex,
 markdown-normalizer.lua, code-fence-runner.lua, error-annotator.lua,
@@ -182,6 +183,12 @@ verbatim YAML code listing without treating it as metadata, specify `run=false`
    package causes that Python fence to fail; the PDF build does not install it
    automatically.
 
+   Separately, `config\resolve_tex.py` needs Python 3.10 or newer when a PDF
+   build fails with a supported missing-TeX-file error. It is called only for
+   that recovery path. `compile.bat` tries `py -3`, then `python`, then
+   `python3`. See [tex-package-resolution.md](tex-package-resolution.md) for its
+   behavior and manager options.
+
 4. Optional: NumPy and Matplotlib
    Needed only for Python code that imports them. The regression fixture's
    probability/running-average graph uses both; ordinary text/math PDFs and
@@ -290,14 +297,12 @@ Rule of thumb:
     standalone `---` produces a horizontal divider line; tables use pipe syntax (`| col | col |`).
     Pasted LaTeX source that should be rendered: use a latex fence.
     All non-Markdown code must be fenced; unfenced LaTeX in Markdown prose is treated
-    as literal text and will not execute (-raw_tex). Each LaTeX fence is strictly isolated
-    ({\begingroup ... \par\endgroup}): packages, TikZ libraries, and preamble-only declarations
-    (\DeclareMathOperator, \newunicodechar, \DeclarePairedDelimiter) are hoisted to the preamble
-    (\DeclareMathOperator and \DeclarePairedDelimiter guarded with \let\cmd\relax), while custom macros,
-    low-level TeX primitives (\def, \gdef, \edef, \let), font families (\newfontfamily, \newfontface, etc.),
-    and environments remain strictly local to the fence.
-    Cross-fence redefinition of global commands or conflicting package imports automatically
-    demote to code listings (run=false) with a console warning.
+    as literal text and will not execute (-raw_tex). Use `latex_unv` for universal preamble
+    declarations and `latex` for rendered snippets. The runner removes package imports and
+    declarations already supplied by `custom.tex`, plus copied title/TOC scaffolding. Standard
+    `latex` accepts package/library imports before `\begin{document}`; any other preamble
+    command remaining after cleanup makes the fence a `run=false` listing. The duplicate scan
+    recognizes common direct TeX syntax but is not a complete TeX parser.
     Python source that should execute: use a python fence.
 
 Markdown / ordinary text — no fence:
@@ -418,8 +423,12 @@ Common problems
 - "pandoc is not recognized": install Pandoc and reopen the terminal.
 - "xelatex is not recognized": install/update MiKTeX or TeX Live and reopen the
   terminal; verify that XeLaTeX is included and on PATH.
-- A missing .sty package: allow MiKTeX to install it, update the distribution,
-  or install the package using your distribution's package manager.
+- A missing .sty package: after XeLaTeX reports it, the workflow can identify
+  its TeX Live or MiKTeX manager, look up the package, ask before installing,
+  and retry the build. See [tex-package-resolution.md](tex-package-resolution.md).
+  If the file is not in the manager's catalog, check for a typo or a
+  project-local/template file; fonts and data assets are not installed by this
+  package recovery path.
 - Python fence says Python is missing: install Python with its Windows launcher,
   then check py --version. The batch compiler sets PYTHON=py.
 - A Python import fails: the workflow does not install Python packages

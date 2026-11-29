@@ -90,23 +90,16 @@ Pipeline and ordering
    inside config\markdown-normalizer.lua via pandoc.utils.citeproc after reparsing and metadata
    extraction when bibliography or references metadata is present.
 4. config\code-fence-runner.lua walks the normalized combined AST once. Recognized executable
-   code blocks therefore run in source order across all input files. LaTeX/TeX
-   fences are rendered with universal code fence isolation ({\begingroup ... \par\endgroup}),
-   preventing definitions, styles, and colors from leaking to outer text or across blocks.
-   Preambles in full LaTeX code blocks are scope-isolated: package imports (\usepackage),
-   TikZ/PGF libraries, and preamble declarations (\DeclareMathOperator, \newunicodechar,
-   \DeclarePairedDelimiter, \DeclarePairedDelimiterX, \DeclarePairedDelimiterXPP, \newtheorem,
-   \theoremstyle, \hypersetup, \mathtoolsset) are hoisted to the document preamble (header-includes), with
-   \DeclareMathOperator and all \DeclarePairedDelimiter variants guarded with \let\cmd\relax against template/kernel collisions. User-defined
-   macros, low-level TeX primitives (\def, \gdef, \edef, \let), font-family commands (\newfontfamily, \newfontface, etc.),
-   and custom environments stay strictly local to the block's {\begingroup ... \par\endgroup} sandbox. Cross-fence collisions—defining or redefining
-   global commands (\DeclareMathOperator, \DeclarePairedDelimiter, \newunicodechar, \newtheorem) or importing
-   packages with conflicting options across blocks—automatically demotes the offending block to a
-   syntax-highlighted code listing (run=false) with a console warning. Bare AMS math environments (\begin{align}, etc.) in prose are
-   automatically wrapped in $$...$$ to prevent -raw_tex backslash escaping, and custom \newtheorem definitions are dynamically
-   registered for native Markdown Div parsing. Redefinitions of template scaffolding macros or preamble
-   commands (\usepackage, \documentclass) in fences lacking \begin{document} also trigger automatic demotion
-   to syntax-highlighted code listings (run=false).
+   code blocks therefore run in source order across all input files. LaTeX fences
+   remove template-managed packages and declarations by scanning the active
+   config\custom.tex at runtime; the runner does not maintain a second hard-coded
+   package list for this filtering. It also removes supported copied title/TOC
+   scaffolding. `latex_unv` carries remaining universal preamble commands, while
+   standard `latex` accepts package/library imports but demotes any other
+   unhandled preamble command to a `run=false` listing. Body snippets are grouped
+   locally. Template declaration detection recognizes common direct TeX forms
+   but is not a complete TeX parser. Bare AMS math environments in Markdown
+   prose are separately wrapped in display math by the normalizer.
 5. Pandoc writes temporary LaTeX. XeLaTeX runs in the temporary build folder
    with -cnf-line=max_print_line=1000 and -file-line-error, repeating up to
    three times when its log requests another reference pass. If XeLaTeX encounters
@@ -115,7 +108,12 @@ Pipeline and ordering
    balances braces/percent signs, and wraps the offending lines in red bold
    [!!!] badges and \detokenize{...} before triggering a recovery compilation.
    The console switches to yellow (color 0E) on error recovery or diagnostics.
-   The completed PDF is copied beside the first input.
+   The completed PDF is copied beside the first input. If XeLaTeX fails with a
+   supported missing-file error, compile.bat tries the Python 3.10+ resolver
+   using the available Python command (`py -3`, `python`, then `python3`). It
+   identifies the matching TeX Live or MiKTeX manager, asks before package
+   installation, and retries the build. It diagnoses fonts and project assets
+   without attempting to install them.
 6. When `page-layout: whiteboard_html` is active (detected via `% WHITEBOARD_HTML_LAYOUT`
    in the generated `.tex`), `compile.bat` skips full-document XeLaTeX PDF creation
    and jumps straight to HTML generation: it runs `config\tex-to-html-preprocessor.lua`
@@ -341,8 +339,10 @@ mixed-input fallback state rollback.
 5. Keep config\markdown-normalizer.lua's TEXT_PASSES, AST_PASSES, and FINALIZE_STEPS in their
    documented order. Add each new rule/handler to its named ordered registry,
    keep mutable state in its State table, and preserve the config\markdown-normalizer.lua
-   then config\code-fence-runner.lua filter order in compile.bat. Keep the two package skip lists
-   aligned with packages managed by config\custom.tex.
+   then config\code-fence-runner.lua filter order in compile.bat. The runner's
+   fenced-LaTeX duplicate filter reads package and definition information from
+   config\custom.tex at runtime; the markdown normalizer retains its own
+   independent registry for prose normalization.
 
 Extension points
 ----------------

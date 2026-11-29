@@ -5,7 +5,7 @@ Pandoc, XeLaTeX, and two Lua filters. Executable code fences in Python, C, C++,
 Java, and Mermaid can run during the build with universal caching and approval controls,
 while LaTeX fences render source snippets without executing them.
 
-**Current project version: 1.8.8.1**.
+**Current project version: v1.8.9**.
 
 > **Paste an AI chat response and compile it directly.** A copied response from
 > ChatGPT, Gemini chat, or NotebookLM can be compiled as-is when it uses
@@ -27,7 +27,8 @@ while LaTeX fences render source snippets without executing them.
 - **Uniform Fence Syntax**: Standard fenced code blocks (```` ```<lang> ... ``` ```` or ```` ```{.<lang> ...} ````) across all languages; raw delimiters like `---` are reserved for horizontal rules and never treated as metadata.
 - **Block Boundary Spacing & Clean Tables**: Standalone horizontal rules (`---`), code fences, callout divs (`::: {.box}`), and LaTeX environments (`\begin{marginbox}`, `\begin{tcolorbox}`) are automatically padded with empty boundary lines. Non-standard `simple_tables` are disabled to prevent narrow column collapses, ensuring pipe tables (`| col | col |`) render reliably.
 - **Code Fence Isolation & Stray TeX Protection**: Standard LaTeX fences (`latex`, `tex`) are locally scoped (`{\begingroup...\par\endgroup}`), isolating definitions, low-level TeX primitives (`\def`, `\let`), font families, and environments. Standard `latex` fences strictly reject universal preamble commands and demote to syntax-highlighted code listings (`run=false`). Unfenced LaTeX commands in prose are treated as literal text (`-raw_tex`).
-- **Universal Preamble Hoisting (`latex_unv`)**: Universal permeables (`\usepackage`, `\DeclareMathOperator`, `\DeclarePairedDelimiter`, `\newtheorem`, `\hypersetup`, `\mathtoolsset`, `\theoremstyle`, etc.) must be placed in dedicated ```` ```latex_unv ```` (or ```` ```tex_unv ````) fences. Commands before `\begin{document}` (or the full block if no document environment is present) are universally hoisted to `$header-includes$` with `\let\cmd\relax` collision guards.
+- **Universal Preamble Hoisting (`latex_unv`)**: Use `latex_unv` or `tex_unv` for document-wide LaTeX preamble content. The runner filters package imports and declarations already provided by `custom.tex`, plus template-owned title and table-of-contents scaffolding. Other universal preamble commands remain in source order; common direct TeX declaration forms are recognized, but the scan is not a complete TeX parser.
+- **Missing TeX Package Recovery**: If XeLaTeX reports a missing package file, the build diagnoses it and can offer installation through the matching TeX Live or MiKTeX package manager, then retries compilation. Ordinary successful PDF builds do not require Python for this feature.
 - **Bare Math Environment Wrapping & Dynamic Theorems**: Automatically wraps bare AMS math environments (`\begin{align}`, `equation`, `gather`, `multline`) in Markdown prose in display math (`$$...$$`) to prevent `-raw_tex` backslash escaping, and dynamically registers custom `\newtheorem` environments for native Markdown Div parsing.
 - **Comprehensive Unicode & Script Normalization**: Full Unicode math and prose coverage for all subscripts (Latin letters `ₐ ₑ ₕ ᵢ ⱼ ₖ ₗ ₘ ₙ ₒ ₚ ᵣ ₛ ₜ ᵤ ᵥ ₓ` and Greek subscripts `ᵦ ᵧ ᵨ ᵩ ᵪ`) in both math mode (`x_{i}`) and text mode.
 - **AST Protection for HTML Leftovers & Ties**: Preserves `<sub>...</sub>`, `<sup>...</sup>`, `<br>`, LaTeX cross-references (`\ref`, `\eqref`, `\autoref`, `\pageref`, `\nameref`, `\cite`), and ties (`~` / `\nobreakspace{}`) at the AST level without literal `\textbackslash` escaping under `-raw_tex`.
@@ -60,6 +61,7 @@ your-tool-folder/
 │   ├── markdown-normalizer-architecture.md
 │   ├── code-fence-runner-architecture.md
 │   ├── contributing-and-versioning.md
+│   ├── tex-package-resolution.md
 │   ├── workflow-assessment.md
 │   ├── filter-feature-regression.md
 │   ├── filter-feature-regression-part-2.md
@@ -68,6 +70,7 @@ your-tool-folder/
     ├── custom.tex
     ├── markdown-normalizer.lua
     ├── code-fence-runner.lua
+    ├── resolve_tex.py
     ├── error-annotator.lua
     ├── html-collapsible-boxes.lua
     ├── tex-to-html-preprocessor.lua
@@ -97,8 +100,11 @@ that folder when no build is running; cached results will be regenerated.
   it: `py -m pip install matplotlib`.
 
 For LaTeX packages, use MiKTeX with automatic package installation enabled or a
-full TeX Live installation. See [installation-and-usage.md](documentation/installation-and-usage.md) for
-installation steps, command-line options, troubleshooting, and examples.
+full TeX Live installation. When XeLaTeX reports a missing package file, the
+workflow can offer installation through the distribution's package manager.
+See [tex-package-resolution.md](documentation/tex-package-resolution.md) for
+details and limits, and [installation-and-usage.md](documentation/installation-and-usage.md)
+for setup and troubleshooting.
 
 ## Automated Setup (Recommended)
 
@@ -211,7 +217,7 @@ Use a `latex` fence for LaTeX snippets that should be rendered, not executed:
 ```
 ````
 
-Universal permeables (`\usepackage`, `\DeclareMathOperator`, `\DeclarePairedDelimiter`, `\newtheorem`, `\hypersetup`, etc.) must be placed inside dedicated `latex_unv` (or `tex_unv`) code fences. In `latex_unv`, all preamble declarations preceding `\begin{document}` (or the entire fence if `\begin{document}` is omitted) are hoisted universally to the document preamble with `\let\cmd\relax` collision guards. Standard `latex` and `tex` fences are reserved for pure local rendering inside `{\begingroup...\par\endgroup}`; any occurrence of universal preamble commands in standard `latex` fences triggers an automatic demotion to a syntax-highlighted code listing (`run=false`) with a console warning.
+Use `latex_unv` (or `tex_unv`) for universal preamble content and `latex` (or `tex`) for rendered snippets. In both fence types, package imports and declarations already provided by `custom.tex` are detected from the template and stripped to avoid duplicate-definition and option-clash errors. Template-owned title and table-of-contents scaffolding is stripped as well. Other preamble commands in `latex_unv` pass through; standard `latex` accepts package/library imports before `\begin{document}` but demotes other remaining preamble commands to a code listing (`run=false`). The declaration scan recognizes common direct TeX definition forms; it is not a complete TeX parser.
 
 Executable code fences (`python`, `c`, `cpp` / `c++`, `java`) execute by default.
 On the first run of a block without a valid cached result, the build asks whether you
@@ -235,7 +241,7 @@ Supported executable-language names:
 - **C++**: `cpp`, `c++`, `cxx`, `cc` (configurable via `CPP_COMPILER`, default `g++`)
 - **Java**: `java` (configurable via `JAVA_RUNNER`, default `java`; `JAVAC_COMPILER`, default `javac`)
 - **LaTeX local rendering**: `latex`, `tex` (rendered into the PDF, pure local scope)
-- **LaTeX universal preambles**: `latex_unv`, `tex_unv` (hoists preambles universally to `$header-includes$`)
+- **LaTeX universal preambles**: `latex_unv`, `tex_unv` (adds universal preamble content after filtering template-provided imports and declarations)
 
 ### Code fence options
 
@@ -298,6 +304,7 @@ To test all supported code fences (Python, C, C++, Java, LaTeX, YAML, etc.), com
 
 - [rendering-rules.md](documentation/rendering-rules.md) — complete language-by-language rendering rules, execution pipeline, and attribute reference.
 - [installation-and-usage.md](documentation/installation-and-usage.md) — installation and usage guide.
+- [tex-package-resolution.md](documentation/tex-package-resolution.md) — missing-file diagnosis, distribution-aware package installation, and recovery limits.
 - [workflow-architecture.md](documentation/workflow-architecture.md) — detailed pipeline,
   filter-order, cache, and maintenance documentation.
 - [markdown-normalizer-architecture.md](documentation/markdown-normalizer-architecture.md) —

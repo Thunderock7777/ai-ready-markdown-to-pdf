@@ -30,6 +30,7 @@ set "PDF_OUTPUT=%BASENAME%.pdf"
 set "HTML_OUTPUT=%BASENAME%.html"
 set "PANDOC_INPUTS="
 set "TEMPLATE=%CONFIG_DIR%\custom.tex"
+set "MD2PDF_TEMPLATE_PATH=%TEMPLATE%"
 set "NORMALIZER_FILTER=%CONFIG_DIR%\markdown-normalizer.lua"
 set "CODE_FENCE_FILTER=%CONFIG_DIR%\code-fence-runner.lua"
 set "HTML_BOX_FILTER=%CONFIG_DIR%\html-collapsible-boxes.lua"
@@ -39,6 +40,7 @@ set "GRAPH_MD_FILTER=%CONFIG_DIR%\graph-markdown-extractor.lua"
 set "MARKMAP_DIR=%CONFIG_DIR%\markmap"
 set "MARKMAP_BUILD_JS=%MARKMAP_DIR%\build-graph.js"
 set "ANNOTATOR_SCRIPT=%CONFIG_DIR%\error-annotator.lua"
+set "PACKAGE_RESOLVER=%CONFIG_DIR%\resolve_tex.py"
 if not defined PYTHON set "PYTHON=py"
 if not defined C_COMPILER set "C_COMPILER=gcc"
 if not defined CPP_COMPILER set "CPP_COMPILER=g++"
@@ -147,6 +149,14 @@ if not exist "%ANNOTATOR_SCRIPT%" (
     pause
     exit /b 1
 )
+if not exist "%PACKAGE_RESOLVER%" (
+    color 0E
+    echo ERROR: config\resolve_tex.py not found:
+    echo "%PACKAGE_RESOLVER%"
+    echo.
+    pause
+    exit /b 1
+)
 cd /d "%INPUT_DIR%"
 mkdir "%WORK%" >nul 2>&1
 
@@ -162,6 +172,7 @@ echo ==========================================
 echo.
 echo Executable code fences run by default. You will be asked to approve uncached runs.
 echo Forced fresh runs (run=new or cache=false) always require approval.
+echo Managed packages, protected title/TOC commands, and duplicate template definitions are ignored in latex and latex_unv fences.
 echo.
 
 REM Filter order is intentional: normalize/rebuild the AST before executing or rendering code fences.
@@ -206,10 +217,26 @@ echo.
 set "PASS=1"
 set "RECOVERY_ATTEMPTED="
 set "ERRORS_RECOVERED="
+set "PACKAGE_INSTALL_ATTEMPTS=0"
 
 :RUN_XELATEX
 echo --- XeLaTeX pass %PASS% ---
 xelatex -cnf-line=max_print_line=1000 -output-directory="%WORK%" -interaction=nonstopmode -file-line-error "%TEX_OUTPUT%" >nul 2>&1
+if errorlevel 1 goto CHECK_MISSING_TEX_PACKAGE
+goto AFTER_PACKAGE_RESOLUTION
+
+:CHECK_MISSING_TEX_PACKAGE
+call :RUN_PACKAGE_RESOLVER "%TEX_OUTPUT%" --engine xelatex --engine-arg=-cnf-line=max_print_line=1000 --engine-arg=-output-directory="%WORK%"
+if errorlevel 2 goto PACKAGE_RESOLUTION_FAILED
+if errorlevel 1 goto AFTER_PACKAGE_RESOLUTION
+set /a PACKAGE_INSTALL_ATTEMPTS+=1
+if %PACKAGE_INSTALL_ATTEMPTS% GTR 10 goto PACKAGE_RESOLUTION_FAILED
+set "PASS=1"
+set "RECOVERY_ATTEMPTED="
+set "ERRORS_RECOVERED="
+goto RUN_XELATEX
+
+:AFTER_PACKAGE_RESOLUTION
 
 if not exist "%WORK_PDF%" goto ATTEMPT_RECOVERY
 
@@ -258,6 +285,16 @@ echo             PDF CREATION FAILED
 echo ==========================================
 echo.
 findstr /R /C:"\.tex:[0-9][0-9]*:" /C:"^!" "%LOG_FILE%"
+goto CLEANUP_FAIL
+
+:PACKAGE_RESOLUTION_FAILED
+color 0E
+echo.
+echo ==========================================
+echo     TEX PACKAGE RESOLUTION FAILED
+echo ==========================================
+echo Review the package resolver message and XeLaTeX log:
+echo "%LOG_FILE%"
 goto CLEANUP_FAIL
 
 REM =========================================================
@@ -397,3 +434,25 @@ rmdir /s /q "%WORK%" >nul 2>&1
 pause
 endlocal
 exit /b 1
+
+:RUN_PACKAGE_RESOLVER
+py -3 --version >nul 2>&1
+if errorlevel 1 goto TRY_PYTHON_COMMAND
+py -3 "%PACKAGE_RESOLVER%" %*
+exit /b %ERRORLEVEL%
+
+:TRY_PYTHON_COMMAND
+python --version >nul 2>&1
+if errorlevel 1 goto TRY_PYTHON3_COMMAND
+python "%PACKAGE_RESOLVER%" %*
+exit /b %ERRORLEVEL%
+
+:TRY_PYTHON3_COMMAND
+python3 --version >nul 2>&1
+if errorlevel 1 goto NO_PYTHON_RUNTIME
+python3 "%PACKAGE_RESOLVER%" %*
+exit /b %ERRORLEVEL%
+
+:NO_PYTHON_RUNTIME
+echo [!] No usable Python runtime was found. Install Python 3.10 or newer and retry.
+exit /b 2

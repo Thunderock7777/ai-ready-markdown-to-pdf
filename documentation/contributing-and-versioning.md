@@ -497,6 +497,12 @@ Version 1.8.9 cycle
   Starting count: 0 / 500
 
 Change ledger
+  2026-11-29 | Refine Tree View/TOC for executable code fences ([<lang>_code]) and latex/latex_unv SVG bodies (AST extraction, custom/physics/mathtools KaTeX guard, top-level & embed SVG jump), strip hoisted latex_unv preamble safely from HTML intermediate, tag LaTeX SVGs (wb-latex-svg) for VS Code scroll sync, and render Mermaid fences client-side in VS Code Webview | source +267 / -37 | 304 / 500 (versioned as 1.8.9.1 PATCH)
+
+Version 1.8.9.1 cycle
+  Starting count: 0 / 500
+
+Change ledger
 After a version increment, add a new cycle header with the new version and
 reset count. Retain prior entries so the progression remains reviewable.
 Documentation-only or regression-fixture-only changes add a ledger entry with

@@ -1411,7 +1411,9 @@ local function render_latex_unv(el, class, preamble, doc_state)
   pre_content = cleaned_preamble
   pre_content = filter_template_package_imports_in_place(pre_content, doc_state)
   if pre_content:match("%S") then
-    preamble[#preamble + 1] = pre_content:match("^%s*(.-)%s*$")
+    preamble[#preamble + 1] = "% MD2PDF_LATEX_UNV_PREAMBLE_START\n"
+      .. pre_content:match("^%s*(.-)%s*$")
+      .. "\n% MD2PDF_LATEX_UNV_PREAMBLE_END"
   end
 
   -- Post-document content is local body

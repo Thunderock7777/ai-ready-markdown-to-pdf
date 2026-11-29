@@ -1712,6 +1712,7 @@ local function pass_box_fences(text, line_map)
     local anchors, boxes, bstack, code_spans = {}, {}, {}, {}
     local in_code = false
     local active_code = nil
+    local active_latex = nil
     local last_orig0 = ((line_map and line_map[n]) or n) - 1
     for idx = 1, n do
       local line = lines[idx]
@@ -1719,10 +1720,24 @@ local function pass_box_fences(text, line_map)
       if is_code_open[idx] then
         in_code = true
         local lang = line:match("^%s*[`~]+%s*([%w_%-]+)")
+        local lang_l = lang and lang:lower() or ""
         local show_true = line:lower():match("show%s*=%s*true")
-        if lang and not show_true then
+        local run_false = line:lower():match("run%s*=%s*false")
+        local is_latex = (lang_l == "latex" or lang_l == "tex" or lang_l == "latex_unv" or lang_l == "tex_unv")
+        if is_latex and not run_false then
+          active_code = nil
+          active_latex = {
+            startLine = orig0,
+            endLine = last_orig0,
+            boxIdx = #bstack > 0 and bstack[#bstack] or -1,
+            isUnv = (lang_l == "latex_unv" or lang_l == "tex_unv"),
+            bodyStartLine = nil,
+          }
+        elseif lang and not show_true then
+          active_latex = nil
           active_code = { startLine = orig0, endLine = last_orig0 }
         else
+          active_latex = nil
           active_code = nil
         end
       elseif is_code_close[idx] then
@@ -1731,6 +1746,24 @@ local function pass_box_fences(text, line_map)
           active_code.endLine = orig0
           code_spans[#code_spans + 1] = active_code
           active_code = nil
+        elseif active_latex then
+          active_latex.endLine = orig0
+          if active_latex.isUnv and not active_latex.bodyStartLine then
+            code_spans[#code_spans + 1] = { startLine = active_latex.startLine, endLine = orig0 }
+          else
+            if active_latex.bodyStartLine and active_latex.bodyStartLine > active_latex.startLine then
+              code_spans[#code_spans + 1] = { startLine = active_latex.startLine, endLine = active_latex.bodyStartLine - 1 }
+            end
+            local vis_start = active_latex.bodyStartLine or active_latex.startLine
+            anchors[#anchors + 1] = {
+              line = vis_start,
+              endLine = orig0,
+              kind = "latex",
+              boxIdx = active_latex.boxIdx,
+              text = "",
+            }
+          end
+          active_latex = nil
         end
       elseif is_box_opener[idx] then
         local f = is_box_opener[idx]
@@ -1745,7 +1778,11 @@ local function pass_box_fences(text, line_map)
           local popped = table.remove(bstack)
           if boxes[popped + 1] then boxes[popped + 1].endLine = orig0 end
         end
-      elseif not in_code then
+      elseif in_code then
+        if active_latex and not active_latex.bodyStartLine and line:match("\\begin%s*{document}") then
+          active_latex.bodyStartLine = orig0 + 1
+        end
+      else
         local h_text = line:match("^%s*#+%s+(.+)$")
         if h_text then
           h_text = h_text:gsub("%s*#+%s*$", "")

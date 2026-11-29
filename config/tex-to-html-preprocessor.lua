@@ -434,7 +434,7 @@ local function process_environments(tex)
         if should_convert then
           local svg_path = render_snippet_to_svg(snippet_body, env)
           if svg_path then
-            chunks[#chunks + 1] = string.format("\n\\begin{center}\\includegraphics{%s}\\end{center}\n", svg_path)
+            chunks[#chunks + 1] = string.format("\n\\begin{center}\\includegraphics[alt=wb-latex-svg]{%s}\\end{center}\n", svg_path)
           else
             chunks[#chunks + 1] = full_block
           end
@@ -647,6 +647,7 @@ processed = unwrap_highlighting_blocks(processed)
 -- override is present. Remove it in the HTML-only intermediate so setcounter
 -- values survive parsing and become <ol start="N"> in the HTML writer.
 processed = processed:gsub("\\def\\labelenumi%s*{%s*\\arabic%s*{enumi}%s*%.%s*}", "")
+processed = processed:gsub("%% MD2PDF_LATEX_UNV_PREAMBLE_START.*%% MD2PDF_LATEX_UNV_PREAMBLE_END\r?\n?", "")
 
 if not write_file(output_path, processed) then
   io.stderr:write("[tex-to-html-preprocessor] Error: cannot write output file: " .. output_path .. "\n")

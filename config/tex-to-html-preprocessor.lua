@@ -348,9 +348,70 @@ local function sanitize_table_minipage_breaks(tbl_tex)
     return table.concat(out)
   end
 
-  return tbl_tex:gsub("(\\begin%s*{minipage}%s*%b[]%s*%b{})(.-)(\\end%s*{minipage})", function(head, body, tail)
+  local function match_brace(s, open_pos)
+    local depth, i, len = 1, open_pos + 1, #s
+    while i <= len do
+      local ch = s:sub(i, i)
+      if ch == "\\" then
+        i = i + 2
+      elseif ch == "{" then
+        depth = depth + 1
+        i = i + 1
+      elseif ch == "}" then
+        depth = depth - 1
+        if depth == 0 then return i end
+        i = i + 1
+      else
+        i = i + 1
+      end
+    end
+    return nil
+  end
+
+  local function unwrap_vtop_cells(s)
+    local out, pos = {}, 1
+    while true do
+      local v_start, v_open = s:find("\\vtop%s*{", pos)
+      if not v_start then
+        out[#out + 1] = s:sub(pos)
+        break
+      end
+      local v_close = match_brace(s, v_open)
+      if not v_close then
+        out[#out + 1] = s:sub(pos, v_open)
+        pos = v_open + 1
+      else
+        local inner = s:sub(v_open + 1, v_close - 1)
+        local lines, i, ilen, valid = {}, 1, #inner, true
+        while i <= ilen do
+          i = inner:match("^%s*()", i)
+          if i > ilen then break end
+          local h_start, h_open = inner:find("^\\hbox%s*{", i)
+          if not h_start then valid = false; break end
+          local h_close = match_brace(inner, h_open)
+          if not h_close then valid = false; break end
+          local cell_line = inner:sub(h_open + 1, h_close - 1)
+          cell_line = cell_line:gsub("^%s*\\strut%f[%A]%s*", "")
+          lines[#lines + 1] = cell_line
+          i = h_close + 1
+        end
+        if valid and #lines > 0 then
+          if v_start > pos then out[#out + 1] = s:sub(pos, v_start - 1) end
+          out[#out + 1] = table.concat(lines, "\\newline ")
+          pos = v_close + 1
+        else
+          out[#out + 1] = s:sub(pos, v_open)
+          pos = v_open + 1
+        end
+      end
+    end
+    return table.concat(out)
+  end
+
+  tbl_tex = tbl_tex:gsub("(\\begin%s*{minipage}%s*%b[]%s*%b{})(.-)(\\end%s*{minipage})", function(head, body, tail)
     return head .. rewrite_minipage(body) .. tail
   end)
+  return unwrap_vtop_cells(tbl_tex)
 end
 
 -- Process target environments

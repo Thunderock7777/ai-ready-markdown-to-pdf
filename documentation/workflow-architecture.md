@@ -127,7 +127,7 @@ Pipeline and ordering
    Temporary build files are then removed. The Python/SVG cache is separate and
    persists in md2pdf_cache beside compile.bat.
 
-The order of the two Lua filters is intentional: config\code-fence-runner.lua
+The order of the two Pandoc Lua filters is intentional: config\code-fence-runner.lua
 must see the combined, normalized AST produced by config\markdown-normalizer.lua.
 Keep config\markdown-normalizer.lua first.
 

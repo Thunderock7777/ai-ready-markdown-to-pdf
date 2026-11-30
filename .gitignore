@@ -9,6 +9,9 @@ venv/
 # Markdown-to-PDF runtime cache
 md2pdf_cache/
 
+#Agent root artifacts (exact names, added on creation)
+Agent/
+
 # Local Node.js bundles (e.g. config/markmap/node_modules)
 node_modules/
 
@@ -18,8 +21,6 @@ node_modules/
 *.out
 *.toc
 *.synctex.gz
-
-
 
 # Temporary build output
 build/
@@ -45,3 +46,27 @@ build/
 # Keep configuration assets visible to Git, regardless of file type.
 !config/
 !config/**
+
+# FreeAgent Kit (exact root files & folder only)
+.agent-kit/
+/agent.bat
+/run.bat
+/install_free_agent_kit.py
+/install_free_agent_kit_2.py
+/usage.txt
+/usage.md
+/opencode.json
+/AGENTS.md
+/.ignore
+
+# FreeAgent Kit / LaTeX build artifacts
+config/markmap/node_modules/
+*.fls
+*.fdb_latexmk
+*.xdv
+*.bbl
+*.blg
+
+# Agent root artifacts (exact names, added on creation)
+command.md
+bugs.md

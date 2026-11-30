@@ -158,7 +158,7 @@ Other file-scope variables
   COMPILER_FINGERPRINTS memo table indexed by spec.id .. ":" .. exe string.
   PY_TEMPLATE        Python wrapper source used by the Python specification.
   Template scan state  package and declaration names found in active custom.tex.
-  ERR_LINES          maximum traceback tail retained in a rendered error.
+  ERR_LINES          maximum traceback tail retained in a rendered error (currently 30).
   OUTPUT_LABEL       label printed above captured stdout; empty disables it.
 These are initialized once when Pandoc loads the filter. Per-document data,
 such as the collected LaTeX preamble, is local to Pandoc(doc); cache records
@@ -353,7 +353,7 @@ Function reference: utilities and cache
     omitted-line count only if output was actually truncated.
   last_lines(text, count) -> text
     Retains the last count lines of a traceback and prefixes an omission
-    message when earlier lines were removed. The renderer passes ERR_LINES.
+    message `... (%d earlier lines omitted)` when earlier lines were removed. The renderer passes ERR_LINES (30).
   purge(name)
     Removes files whose names belong to the exact cache key.
   touch_cache(name)

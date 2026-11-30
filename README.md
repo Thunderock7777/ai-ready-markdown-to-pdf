@@ -1,11 +1,13 @@
 # Markdown to PDF
 
 A Windows workflow for turning Markdown or plain-text notes into a PDF with
-Pandoc, XeLaTeX, and two Lua filters. Executable code fences in Python, C, C++,
+Pandoc, XeLaTeX, and two Pandoc Lua filters (markdown-normalizer then
+code-fence-runner; other Lua scripts handle error recovery and HTML branches).
+Executable code fences in Python, C, C++,
 Java, and Mermaid can run during the build with universal caching and approval controls,
 while LaTeX fences render source snippets without executing them.
 
-**Current project version: v1.8.9.2**.
+**Current project version: v1.8.9.3**.
 
 > **Paste an AI chat response and compile it directly.** A copied response from
 > ChatGPT, Gemini chat, or NotebookLM can be compiled as-is when it uses
@@ -38,6 +40,7 @@ while LaTeX fences render source snippets without executing them.
 - **Whiteboard HTML LaTeX Fence Rendering**: Visible content from `latex` fences and full-document `latex_unv` fences is compiled with the document's generated `custom.tex` preamble and converted to cached SVG, so user-defined TeX macros render in the HTML instead of being passed unresolved to MathJax.
 - **Page Layout & Title Controls**: Switch between standard A4 (`default`), 16:9 `presentation`, continuous dynamically sized `whiteboard` PDFs, or `whiteboard_html` (HTML-only output skipping PDF generation, producing a MathJax-powered interactive HTML whiteboard for modern browsers like Edge, Chrome, Firefox, and Safari matching the dynamically expanded canvas width — including a leftmost PDF-style **Table of Contents** drawer, an interactive Markmap **Tree View** with Full/Split mode, draggable 60/40 sash, L1/L2/L3/All depth controls, branch search+zoom, SVG export, and exact item-level `↗` jump buttons, with both compact gzipped `offline` mode and repo-linked `html-assets: cdn` mode + offline reload guard), and optionally hide the horizontal title divider rule using YAML front matter.
 - **Non-Destructive Processing**: Source files are never modified; generated PDFs are saved beside the primary input file.
+- **VS Code Live Preview Extension**: `vscode-extension\` provides a side-by-side whiteboard_html preview with source-map scroll sync, TOC drawer, Markmap Tree View, interactive jump buttons, and a native Save-HTML bridge. Install it with `install-vscode-extension.bat` or launch it from the Extension Development Host.
 
 ## Best use
 
@@ -82,6 +85,11 @@ your-tool-folder/
         ├── package.json
         ├── build-graph.js
         └── vendor/
+└── vscode-extension/
+    ├── extension.js
+    ├── package.json
+    ├── README.md
+    └── install-vscode-extension.bat
 ```
 
 The compiler creates `md2pdf_cache/` beside `compile.bat`. It is safe to remove
@@ -93,8 +101,9 @@ that folder when no build is running; cached results will be regenerated.
 - **XeLaTeX**, included with a LaTeX distribution:
   [MiKTeX for Windows](https://miktex.org/download) or
   [TeX Live for Windows](https://tug.org/texlive/windows.html)
-- **Python 3.8 or newer**, only if using Python fences. The workflow invokes the
-  Windows Python launcher, `py`: [Python downloads](https://www.python.org/downloads/windows/)
+- **Python 3.10 or newer** for missing-TeX-package recovery (`config\resolve_tex.py`
+  exits 2 on older versions). Python fences use the Windows Python launcher, `py`:
+  [Python downloads](https://www.python.org/downloads/windows/)
 - **Python packages are not installed by this workflow.** Install third-party
   packages imported by your Python blocks into the interpreter used by `py`
   before compiling. For example, Matplotlib is needed only for code that imports
@@ -259,6 +268,9 @@ Options are written as Pandoc fence attributes (e.g. ```` ```{.python run=new sh
 | `output=false` | Hide captured standard output in the PDF. |
 | `error=false` | Hide the rendered error; the error is still reported in the console. |
 | `maxlines=N` | Limit the number of displayed output lines. |
+| `img="file.png"` | Use a local image as the block figure when the run produces no figures; the path resolves relative to the document folder. |
+| `width="..."` | Set the width attribute on rendered figure images. |
+| `caption="..."` | Add a Pandoc Figure caption to rendered images. |
 | `deps="a.csv,b.npy"` | Include these files in the block's cache key. |
 | `figures=false` | Python only: do not embed captured figures in the PDF. |
 | `timeout=N` | Execution limit in seconds (default 30, configurable with `MD2PDF_TIMEOUT`); `0` disables it. |

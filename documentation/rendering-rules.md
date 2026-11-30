@@ -292,8 +292,8 @@ Potential \& Momentum & $[𝐕(𝐱),\boldsymbol𝚷]$ & $\mathbf{0}$ \\
 * **Persistent SHA-1 Cache (`rf4` Schema):** A unique key is computed from:
   $$\text{Key} = \text{SHA-1}(\text{Code} + \text{Spec ID} + \text{Python Version} + \text{Installed Packages} + \text{Input Dir} + \text{Dependencies})$$
   Cached outputs (`.out`, `.err`, `.meta`, figures) are reused instantly on subsequent builds.
-* **Security & Approval Prompts:** Uncached Python runs display the full code on the Windows console and pause for approval (`[Y/n]`). Passing `trusted=true` skips the prompt for normal runs.
-* **Error Resilience:** Python exceptions do not crash the PDF build. The traceback tail (up to 15 lines) is captured and rendered inside a clear red error frame in the PDF.
+* **Security & Approval Prompts:** Uncached Python runs display the full code on the Windows console and pause for approval (`[y/N]`). Passing `trusted=true` skips the prompt for normal runs.
+* **Error Resilience:** Python exceptions do not crash the PDF build. The traceback tail (up to 30 lines, `ERR_LINES = 30`) is captured and rendered inside a clear red error frame in the PDF.
 
 #### Examples
 
@@ -589,7 +589,7 @@ The outer 4 backticks prevent the inner 3 backticks from closing the box!
 * **Generational True-Random Color Engine & Ancestor Divergence:**
   * When `color="..."` is omitted on a box fence or fenced div (both `marginbox` and `vbox`), colors are assigned systematically per generation within each box tree:
   * **Same Generation, Same Color:** All sibling or cousin boxes belonging to the same generation (nesting depth) in a box tree share the exact same color.
-  * **Strict Ancestor & Descendant Divergence:** No two generations in the same box tree can share a color ($\text{Candidates} = \text{PALETTE} \setminus \text{UsedInTree}$). This mathematically guarantees that child, parent, and grandfather containers never collide or repeat colors within the tree.
+  * **Strict Ancestor & Descendant Divergence:** No two generations in the same box tree can share a color. The implementation uses named colors plus generated `genboxT<id>D<depth>` colors with ancestor-hue exclusion (`hsl_to_hex(h,0.72,0.36)` and random hue fallback), not a fixed `PALETTE` set. Child, parent and grandfather containers therefore do not collide within the tree.
   * If an explicit color is provided (e.g. `color="red"`), that color is preserved, and all other generations in that tree will automatically avoid `red`.
 * **Color Presets:** Specifying `color="<preset>"` on a fenced div automatically sets complementary background and frame colors:
   * `blue`: subtle blue background (`NavyBlue!4` / `blue!5`) with vibrant frame (`NavyBlue` / `blue!75!black`).

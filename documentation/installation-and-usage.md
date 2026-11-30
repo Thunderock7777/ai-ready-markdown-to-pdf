@@ -4,8 +4,9 @@ INSTALLATION AND QUICK START
 What this tool does
 -------------------
 This Windows tool turns one or more Markdown (.md/.markdown) or plain-text
-(.txt) files into a PDF. It uses Pandoc to parse the document, two Lua filters
-to clean and process it, and XeLaTeX to create the PDF.
+(.txt) files into a PDF. For the PDF path it uses Pandoc with two Pandoc Lua
+filters (markdown-normalizer.lua then code-fence-runner.lua) and XeLaTeX to
+create the PDF; additional Lua scripts handle error recovery and the HTML branches.
 
 Keep this folder structure together:
 
@@ -330,15 +331,18 @@ Writing `[ ] First task` without the leading `-` is just paragraph text, not a
 list.
 
 Colorful frames and nested callout boxes:
-Use ```` ```color ```` code fences, Markdown fenced divs (`::: {.box title="..."} ... :::`),
-or native LaTeX `\begin{tcolorbox}[...] ... \end{tcolorbox}`. If no color is specified, the pipeline
-automatically assigns a random color and guarantees nested child boxes never share their parent's color:
+Use ```` ```marginbox ````, ```` ```tcolorbox ```` or ```` ```vbox ```` code fences,
+Markdown fenced divs (`::: {.box title="..."} ... :::`), or native LaTeX
+`\begin{tcolorbox}[...] ... \end{tcolorbox}`. The historical ```` ```color ```` fence and
+`pass_color_fences` no longer exist in the current pipeline. If no color is specified, the
+pipeline assigns a generated color (`genboxT<id>D<depth>`) and guarantees nested child
+boxes never share their parent's color:
 
-    ```color title="Outer Dynamic Box"
+    ```marginbox title="Outer Dynamic Box"
     Energy-momentum relation: $E^2 = (pc)^2 + (m_0 c^2)^2$.
 
-    ```color title="Inner Child Box"
-    Child box automatically receives a DIFFERENT random color!
+    ```marginbox title="Inner Child Box"
+    Child box automatically receives a DIFFERENT color!
     ```
     ```
 

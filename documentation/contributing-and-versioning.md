@@ -312,8 +312,8 @@ Change ledger
   2026-11-10 | List-continuation and indented math/environment literal unmasking in mask_literals | source +23 / -0 | 344 / 500
   2026-11-16 | Local file link normalization (file URI stripping, %20 decoding, and run: OS launch emission) | source +24 / -0 | 368 / 500
   2026-11-24 | Breakable colorful nested boxes (tcolorbox) and callout div support | source +64 / -11 | 443 / 500
-  2026-11-24 | ```color code fence syntax, true-random color selection, and parent-child color divergence | source +94 / -0 | 537 / 500
-  2026-11-24 | Versioned colorful boxes, ```color fences, and dynamic color divergence as 1.3.8 (PATCH)
+  2026-11-24 | Historical colored box syntax and color divergence (superseded: current source has no ```color fence / pass_color_fences; use marginbox/tcolorbox/vbox and assign_box_colors) | source +94 / -0 | 537 / 500
+  2026-11-24 | Versioned colorful boxes and dynamic color divergence as 1.3.8 (PATCH; historical color-fence syntax later removed)
 
 Version 1.3.8 cycle
   Starting count: 0 / 500
@@ -506,6 +506,12 @@ Change ledger
 2026-11-30 | Prevent VS Code preview hangs by closing child stdin and wiring a 60s timeout fallback in execFileAsync, pass MD2PDF_CACHE alongside MD2PDF_CACHE_ROOT so cached figures resolve inside localResourceRoots, set MD2PDF_CONFIRM_EXEC=0 for non-interactive preview execution, and URI-decode local image paths in transformHtmlForWebview | source +18 / -5 | 23 / 500 (versioned as 1.8.9.2 PATCH)
 
 Version 1.8.9.2 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-11-30 | Fix A4 braced page-break `str_fix` crash, unquoted multi-word HTML fence attributes, `img` fallback with valid PNG, raw custom `newtheorem` collection, and whiteboard_html `<br>` table-cell text loss; sync shipped docs to current source | source +124 / -13 | 137 / 500 (versioned as 1.8.9.3 PATCH)
+
+Version 1.8.9.3 cycle
   Starting count: 0 / 500
 
 Change ledger

@@ -4,7 +4,7 @@ WORKFLOW ASSESSMENT
 Purpose
 -------
 This is a technical assessment of the complete Markdown-to-PDF workflow as it
-currently exists: compile.bat, the two Lua filters, the XeLaTeX template, the
+currently exists: compile.bat, the Pandoc Lua filters, the XeLaTeX template, the
 regression fixture, and the user-facing documentation. Scores describe this project
 as a focused Windows desktop tool, not as a cross-platform publishing service
 or a secure execution platform.

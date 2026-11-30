@@ -239,8 +239,10 @@ Detailed Stage A call path
   environments.
   envs_to_divs writes Div markers into text; pandoc.read parses them; later
   div_fix replaces those marker Divs with RawBlock begin/end wrappers.
-  pass_color_fences translates ```color ... ``` fences into Pandoc fenced Divs
-  (::: {.box ...}) before Pandoc parses, preserving inner code fences.
+  pass_box_fences translates ```marginbox```, ```tcolorbox``` and ```vbox```
+  fences into standard LaTeX box environments (LIFO for nested boxes) before
+  the AST passes; `pass_color_fences` and the ```color``` fence do not exist
+  in the current source.
 
 STAGE B: AST passes
 -------------------

@@ -2330,9 +2330,23 @@ local function render(el, spec, res)
   end
 
   local figs = a["figures"] == "false" and {} or res.figs
-  if #figs == 0 and a["figures"] ~= "false" and a["img"] and file_exists(a["img"]) then figs = { a["img"] } end
+  if #figs == 0 and a["figures"] ~= "false" and a["img"] and a["img"] ~= "" then
+    local img_p = slash(a["img"])
+    if not img_p:match("^%a:/") and img_p:sub(1, 1) ~= "/" then
+      img_p = normalize_posix_path(get_html_working_dir() .. "/" .. img_p)
+    else
+      img_p = normalize_posix_path(img_p)
+    end
+    if file_exists(to_os_path(img_p)) then
+      figs = { img_p }
+    elseif file_exists(a["img"]) then
+      figs = { slash(a["img"]) }
+    else
+      warn("expected image not found: " .. a["img"])
+    end
+  end
   for _, p in ipairs(figs) do
-    if file_exists(p) then
+    if file_exists(to_os_path(p)) or file_exists(p) then
       local img_attr = pandoc.Attr("", {}, {})
       if a["width"] then img_attr.attributes["width"] = a["width"] end
       local img = pandoc.Image({}, p, "", img_attr)

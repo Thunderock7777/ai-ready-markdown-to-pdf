@@ -157,8 +157,7 @@ REGISTRY.DIV_ENVS = word_set("proof abstract quote tcolorbox marginbox")
 for name in pairs(REGISTRY.THEOREMS) do REGISTRY.DIV_ENVS[name] = true end
 
 -- Commands that are moved to the LaTeX preamble when found in the BODY.
--- Disallowed under strict fence isolation: stray body commands must not be hoisted.
-REGISTRY.BODY_HOIST = word_set("")
+REGISTRY.BODY_HOIST = word_set("newtheorem")
 
 -- Commands of a pasted full document's preamble that are discarded (the template owns them).
 REGISTRY.PREAMBLE_DROP = word_set([[
@@ -965,7 +964,8 @@ local function hoist(block, in_preamble)
     end
     for _, package in ipairs(commands) do State.hoisted[#State.hoisted+1] = package end
     return true
-  elseif cmd == "newtheorem" then
+elseif cmd == "newtheorem" then
+    block = block:gsub("\\newtheorem\\%*", "\\newtheorem*")
     local nm = block:match("\\newtheorem%*?%s*{([^}]*)}")
     if nm then nm = nm:match("^%s*(.-)%s*$") end
     if nm and REGISTRY.THEOREMS[nm] then return true end
@@ -1495,6 +1495,43 @@ local function space_fences(text)
   return table.concat(out, "\n")
 end
 
+local function quote_unquoted_attr_values(rest)
+  local parts, i, n = {}, 1, #rest
+  while i <= n do
+    i = rest:match("^%s*()", i)
+    if i > n then break end
+    local k, val_pos = rest:match("^([%a_][%w_%-]*)=()", i)
+    if k then
+      local q = rest:sub(val_pos, val_pos)
+      if q == '"' or q == "'" then
+        local j = val_pos + 1
+        while j <= n do
+          local c = rest:sub(j, j)
+          if c == "\\" then j = j + 2
+          elseif c == q then j = j + 1; break
+          else j = j + 1 end
+        end
+        parts[#parts + 1] = rest:sub(i, j - 1)
+        i = j
+      else
+        local next_k = rest:find("%s+[%a_][%w_%-]*=", val_pos)
+        local val_end = next_k and (next_k - 1) or n
+        local val = rest:sub(val_pos, val_end):match("^(.-)%s*$")
+        if val:find("%s") then
+          val = '"' .. val:gsub('"', '\\"') .. '"'
+        end
+        parts[#parts + 1] = k .. "=" .. val
+        i = next_k or (n + 1)
+      end
+    else
+      local tok, after = rest:match("^(%S+)()", i)
+      parts[#parts + 1] = tok
+      i = after
+    end
+  end
+  return table.concat(parts, " ")
+end
+
 local function normalize_fence_attributes(text)
   local out, fence = {}, nil
   for line in each_line(text) do
@@ -1503,7 +1540,7 @@ local function normalize_fence_attributes(text)
       if mark then
         local run, lang, rest = line:match("^(%s*[`~]+)%s*([%a_][%w_%+%-]*)%s+([^{%s].*)$")
         if run and lang and rest then
-          line = run .. "{." .. lang .. " " .. rest .. "}"
+          line = run .. "{." .. lang .. " " .. quote_unquoted_attr_values(rest) .. "}"
         end
         fence = mark
       end
@@ -2254,12 +2291,11 @@ local function str_fix(el)
       end
       local label_arg = rest:match("^\\label(%b{})")
       local is_nbsp = rest:match("^\\nobreakspace{}") or rest:match("^\\nobreakspace%f[%A]")
-      local pb_cmd, pb_brace = rest:match("^\\(newpage)(%b{})")
-            or rest:match("^\\(clearpage)(%b{})")
-            or rest:match("^\\(pagebreak)(%b{})")
-            or rest:match("^\\(bigskip)(%b{})")
-            or rest:match("^\\(medskip)(%b{})")
-            or rest:match("^\\(smallskip)(%b{})")
+      local pb_cmd, pb_brace = rest:match("^\\(%a+)(%b{})")
+      if pb_cmd and not ({ newpage = true, clearpage = true, pagebreak = true,
+                           bigskip = true, medskip = true, smallskip = true })[pb_cmd] then
+        pb_cmd, pb_brace = nil, nil
+      end
       if not pb_cmd then
         pb_cmd = rest:match("^\\(newpage)%f[%A]")
               or rest:match("^\\(clearpage)%f[%A]")

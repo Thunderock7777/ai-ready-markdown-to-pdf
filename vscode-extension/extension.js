@@ -631,7 +631,6 @@ body { padding-top: 12px !important; }
   const bridgePayload = JSON.stringify({
     scrollSync: opts.scrollSync !== false,
     initialTopLine: typeof opts.initialTopLine === 'number' ? opts.initialTopLine : 0,
-    savedState: opts.savedState || null,
     totalLines: typeof opts.totalLines === 'number' ? opts.totalLines : 1,
     anchors: Array.isArray(sourceData.anchors) ? sourceData.anchors : [],
     boxes: Array.isArray(sourceData.boxes) ? sourceData.boxes : [],
@@ -902,16 +901,15 @@ body { padding-top: 12px !important; }
   var ignoreScrollUntil = 0;
   var scrollTimer = 0;
 
-  function scrollToEditorLine(line, totalLines, guardMs) {
+  function scrollToEditorLine(line, totalLines) {
     if (!meta.scrollSync) return;
     if (isLineInCollapsedRanges(line, meta.codeSpans || [])) return;
-    var holdMs = typeof guardMs === 'number' ? guardMs : 220;
     var modal = getActiveModalBox();
     if (modal) {
       if (line < modal.startLine || line > modal.endLine) return;
       var mCollapsed = getCollapsedBoxRanges(modal.modalBody);
       if (isLineInCollapsedRanges(line, mCollapsed)) return;
-      ignoreScrollUntil = Math.max(ignoreScrollUntil, Date.now() + holdMs);
+      ignoreScrollUntil = Date.now() + 220;
       var maxModalScroll = Math.max(0, modal.modalBody.scrollHeight - modal.modalBody.clientHeight);
       var mAnchors = buildScopedAnchors(modal.modalBody, modal.boxIdx, modal.startLine, modal.endLine, modal.modalBody.scrollTop, maxModalScroll);
       modal.modalBody.scrollTop = interpLineToY(mAnchors, line, modal.startLine, modal.endLine);
@@ -920,7 +918,7 @@ body { padding-top: 12px !important; }
 
     var wCollapsed = getCollapsedBoxRanges(null);
     if (isLineInCollapsedRanges(line, wCollapsed)) return;
-    ignoreScrollUntil = Math.max(ignoreScrollUntil, Date.now() + holdMs);
+    ignoreScrollUntil = Date.now() + 220;
     var maxLine = Math.max(1, (totalLines || meta.totalLines || 1) - 1);
     var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
     var wAnchors = buildScopedAnchors(null, -1, 0, maxLine, window.scrollY, maxScroll);
@@ -982,187 +980,33 @@ body { padding-top: 12px !important; }
     document.body.appendChild(btn);
   }
 
-  var stateSaveTimer = 0;
-  var isRestoringPosition = false;
-  var userInteractedSinceLoad = false;
-
-  function captureViewState() {
-    var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-    var scrollY = Math.max(0, window.scrollY || document.documentElement.scrollTop || 0);
-    var maxLine = Math.max(1, (meta.totalLines || 1) - 1);
-    var wAnchors = buildScopedAnchors(null, -1, 0, maxLine, scrollY, maxScroll);
-    var currentLine = snapOutsideCodeSpans(interpYToLine(wAnchors, scrollY));
-
-    var openBoxes = [];
-    var closedBoxes = [];
-    var dets = document.querySelectorAll('details.marginbox, details.tcolorbox, details.vbox');
-    for (var i = 0; i < dets.length; i += 1) {
-      var idx = Number(dets[i].getAttribute('data-wb-box-idx'));
-      if (isNaN(idx)) continue;
-      if (dets[i].open) {
-        openBoxes.push(idx);
-      } else {
-        closedBoxes.push(idx);
-      }
-    }
-
-    return {
-      scrollY: scrollY,
-      scrollRatio: maxScroll > 0 ? scrollY / maxScroll : 0,
-      line: currentLine,
-      openBoxes: openBoxes,
-      closedBoxes: closedBoxes,
-    };
-  }
-
-  function persistViewStateNow() {
-    if (isRestoringPosition) return;
-    var state = captureViewState();
-    if (api && typeof api.setState === 'function') {
-      try { api.setState(state); } catch (e) {}
-    }
-    if (api) {
-      api.postMessage({ type: 'wb:stateUpdate', state: state });
-    }
-  }
-
-  function schedulePersistViewState() {
-    if (isRestoringPosition) return;
-    if (stateSaveTimer) return;
-    stateSaveTimer = setTimeout(function() {
-      stateSaveTimer = 0;
-      persistViewStateNow();
-    }, 80);
-  }
-
-  function restoreBoxStates(saved) {
-    if (!saved) return;
-    var wantOpen = {};
-    var wantClosed = {};
-    if (Array.isArray(saved.openBoxes)) {
-      for (var i = 0; i < saved.openBoxes.length; i += 1) wantOpen[saved.openBoxes[i]] = true;
-    }
-    if (Array.isArray(saved.closedBoxes)) {
-      for (var j = 0; j < saved.closedBoxes.length; j += 1) wantClosed[saved.closedBoxes[j]] = true;
-    }
-    var dets = document.querySelectorAll('details.marginbox, details.tcolorbox, details.vbox');
-    for (var k = 0; k < dets.length; k += 1) {
-      var idx = Number(dets[k].getAttribute('data-wb-box-idx'));
-      if (isNaN(idx)) continue;
-      if (wantOpen[idx]) {
-        dets[k].open = true;
-      } else if (wantClosed[idx]) {
-        dets[k].open = false;
-      }
-    }
-  }
-
-  function applySavedPosition(saved) {
-    if (userInteractedSinceLoad) return;
-    isRestoringPosition = true;
-    ignoreScrollUntil = Math.max(ignoreScrollUntil, Date.now() + 350);
-
+  function initMermaidDiagrams() {
+    if (!window.mermaid) return;
+    var isDark = document.body && (document.body.classList.contains('vscode-dark') || document.body.classList.contains('vscode-high-contrast'));
     try {
-      var targetLine = meta.initialTopLine > 0
-        ? meta.initialTopLine
-        : (saved && typeof saved.line === 'number' ? saved.line : 0);
-
-      if (meta.scrollSync && targetLine > 0) {
-        scrollToEditorLine(targetLine, meta.totalLines, 350);
-      } else if (saved && typeof saved.scrollY === 'number' && saved.scrollY > 0) {
-        var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-        var targetY = saved.scrollY <= maxScroll
-          ? saved.scrollY
-          : (saved.scrollRatio > 0 ? saved.scrollRatio * maxScroll : maxScroll);
-        window.scrollTo({ top: targetY, behavior: 'instant' });
+      window.mermaid.initialize({ startOnLoad: false, theme: isDark ? 'dark' : 'default' });
+      if (typeof window.mermaid.run === 'function') {
+        window.mermaid.run({ querySelector: '.wb-mermaid-diagram' });
       }
-    } finally {
-      setTimeout(function() {
-        isRestoringPosition = false;
-      }, 100);
-    }
-  }
-
-  function schedulePostRenderRestore(saved) {
-    if (!saved && !(meta.scrollSync && meta.initialTopLine > 0)) return;
-
-    var markUserInteracted = function() {
-      userInteractedSinceLoad = true;
-      isRestoringPosition = false;
-    };
-    window.addEventListener('wheel', markUserInteracted, { passive: true, once: true });
-    window.addEventListener('touchstart', markUserInteracted, { passive: true, once: true });
-    window.addEventListener('keydown', function(e) {
-      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].indexOf(e.key) !== -1) {
-        markUserInteracted();
-      }
-    }, { passive: true });
-
-    applySavedPosition(saved);
-
-    if (document.fonts && document.fonts.ready) {
-      document.fonts.ready.then(function() { applySavedPosition(saved); });
-    }
-
-    var mjAttempts = 0;
-    var mjPoll = setInterval(function() {
-      mjAttempts += 1;
-      if (window.MathJax && MathJax.startup && MathJax.startup.promise) {
-        clearInterval(mjPoll);
-        MathJax.startup.promise.then(function() {
-          applySavedPosition(saved);
-        }).catch(function() {});
-      } else if (mjAttempts > 40) {
-        clearInterval(mjPoll);
-      }
-    }, 50);
-
-    window.addEventListener('load', function() { applySavedPosition(saved); }, { once: true });
-    setTimeout(function() { applySavedPosition(saved); }, 350);
+    } catch (e) {}
   }
 
   function onReady() {
     tagBoxIndices();
     syncVsCodeTheme();
+    initMermaidDiagrams();
     injectRefreshButton();
-
-    var saved = (api && typeof api.getState === 'function' && api.getState()) || meta.savedState || null;
-    restoreBoxStates(saved);
-
-    var mermaidPromise = null;
-    if (window.mermaid) {
-      var isDark = document.body && (document.body.classList.contains('vscode-dark') || document.body.classList.contains('vscode-high-contrast'));
-      try {
-        window.mermaid.initialize({ startOnLoad: false, theme: isDark ? 'dark' : 'default' });
-        if (typeof window.mermaid.run === 'function') {
-          mermaidPromise = window.mermaid.run({ querySelector: '.wb-mermaid-diagram' });
-        }
-      } catch (e) {}
-    }
-
-    schedulePostRenderRestore(saved);
-    if (mermaidPromise && typeof mermaidPromise.then === 'function') {
-      mermaidPromise.then(function() { applySavedPosition(saved); }).catch(function() {});
-    }
-
     if (typeof MutationObserver === 'function' && document.body) {
       new MutationObserver(syncVsCodeTheme).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     }
-
-    window.addEventListener('scroll', schedulePersistViewState, { passive: true });
-    document.addEventListener('toggle', schedulePersistViewState, true);
-    window.addEventListener('pagehide', persistViewStateNow);
-    window.addEventListener('beforeunload', persistViewStateNow);
-
     var modalBody = document.getElementById('wbBoxModalBody');
     if (modalBody) {
       modalBody.addEventListener('scroll', emitPreviewScroll, { passive: true });
-      modalBody.addEventListener('scroll', schedulePersistViewState, { passive: true });
     }
-
-    var refreshBtn = document.getElementById('wbVsCodeRefreshBtn');
-    if (refreshBtn) {
-      refreshBtn.addEventListener('click', persistViewStateNow, true);
+    if (meta.scrollSync && meta.initialTopLine > 0) {
+      setTimeout(function() {
+        scrollToEditorLine(meta.initialTopLine, meta.totalLines);
+      }, 60);
     }
   }
 
@@ -1217,16 +1061,15 @@ function renderStatusHtml(title, message) {
 </html>`;
 }
 
-/** @type {Map<string, { panel: vscode.WebviewPanel, docUri: vscode.Uri, buildSeq: number, ignoreEditorScrollUntil: number, scrollTimer: NodeJS.Timeout | null, lastTopLine: number, lastViewState: any }>} */
+/** @type {Map<string, { panel: vscode.WebviewPanel, docUri: vscode.Uri, buildSeq: number, ignoreEditorScrollUntil: number, scrollTimer: NodeJS.Timeout | null }>} */
 const activePanels = new Map();
 
 /**
  * Returns the top visible 0-based line for an open editor showing `docUri`.
  * @param {vscode.Uri} docUri
- * @param {number} [fallbackLine]
  * @returns {number}
  */
-function getVisibleTopLine(docUri, fallbackLine = 0) {
+function getVisibleTopLine(docUri) {
   const key = docUri.toString();
   const editors = vscode.window.visibleTextEditors || [];
   for (const ed of editors) {
@@ -1234,7 +1077,7 @@ function getVisibleTopLine(docUri, fallbackLine = 0) {
       return ed.visibleRanges[0].start.line;
     }
   }
-  return typeof fallbackLine === 'number' ? fallbackLine : 0;
+  return 0;
 }
 
 /**
@@ -1295,8 +1138,6 @@ async function openOrUpdatePreview(doc, context) {
       buildSeq: 0,
       ignoreEditorScrollUntil: 0,
       scrollTimer: null,
-      lastTopLine: getVisibleTopLine(doc.uri, 0),
-      lastViewState: null,
     };
     activePanels.set(key, entry);
 
@@ -1322,18 +1163,10 @@ async function openOrUpdatePreview(doc, context) {
           await latestDoc.save();
         }
         await openOrUpdatePreview(latestDoc, context);
-      } else if (msg.type === 'wb:stateUpdate') {
-        if (msg.state && typeof msg.state === 'object') {
-          entry.lastViewState = msg.state;
-          if (typeof msg.state.line === 'number') {
-            entry.lastTopLine = Math.max(0, msg.state.line);
-          }
-        }
       } else if (msg.type === 'wb:previewScrolled') {
         const cfg = vscode.workspace.getConfiguration('whiteboardHtml');
-        const targetLine = Math.max(0, Number(msg.line) || 0);
-        entry.lastTopLine = targetLine;
         if (cfg.get('scrollSync') === false) return;
+        const targetLine = Math.max(0, Number(msg.line) || 0);
         const editors = vscode.window.visibleTextEditors || [];
         const editor = editors.find((ed) => ed.document && ed.document.uri.toString() === key);
         if (!editor) return;
@@ -1362,15 +1195,12 @@ async function openOrUpdatePreview(doc, context) {
       nodePath: cfg.get('nodePath') || 'node',
     });
     if (!activePanels.has(key) || entry.buildSeq !== seq) return;
-    const resolvedTopLine = getVisibleTopLine(doc.uri, entry.lastTopLine);
-    entry.lastTopLine = resolvedTopLine;
     entry.panel.webview.html = transformHtmlForWebview(html, {
       webview: entry.panel.webview,
       configDir,
       docDir,
       scrollSync: cfg.get('scrollSync') !== false,
-      initialTopLine: resolvedTopLine,
-      savedState: entry.lastViewState,
+      initialTopLine: getVisibleTopLine(doc.uri),
       totalLines: doc.lineCount || 1,
       sourceAnchors: sourceMap,
       mermaidSources: extractMermaidSources(docText),
@@ -1500,7 +1330,6 @@ function activate(context) {
         if (Date.now() < entry.ignoreEditorScrollUntil) return;
 
         const topLine = event.visibleRanges[0].start.line;
-        entry.lastTopLine = topLine;
         const totalLines = doc.lineCount || 1;
         if (entry.scrollTimer) clearTimeout(entry.scrollTimer);
         entry.scrollTimer = setTimeout(() => {

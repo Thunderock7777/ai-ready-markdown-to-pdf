@@ -515,6 +515,11 @@ Version 1.8.9.3 cycle
   Starting count: 0 / 500
 
 Change ledger
+  2026-12-02 | MathJax v3 injects its right-click context menu and info popups directly into <body> with a default z-index of 200–201, causing them to render behind .wb-box-modal-backdrop (z-index: 8800).
+  Override .CtxtMenu_MenuFrame (10050) and .CtxtMenu_ContextMenu / .CtxtMenu_Menu / .CtxtMenu_Info (10051) in config/latex.css so equation menus and popups appear above all whiteboard overlays and toolbars. | source +10 / -0 | 10 / 500 (versioned as 1.8.9.4 PATCH)
+
+
+Change ledger
 After a version increment, add a new cycle header with the new version and
 reset count. Retain prior entries so the progression remains reviewable.
 Documentation-only or regression-fixture-only changes add a ledger entry with

@@ -519,6 +519,9 @@ Change ledger
   Override .CtxtMenu_MenuFrame (10050) and .CtxtMenu_ContextMenu / .CtxtMenu_Menu / .CtxtMenu_Info (10051) in config/latex.css so equation menus and popups appear above all whiteboard overlays and toolbars. | source +10 / -0 | 10 / 500 (versioned as 1.8.9.4 PATCH)
 
 
+Version 1.8.9.4 cycle
+  Starting count: 0 / 500
+
 Change ledger
 After a version increment, add a new cycle header with the new version and
 reset count. Retain prior entries so the progression remains reviewable.

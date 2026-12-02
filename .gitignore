@@ -69,3 +69,5 @@ build/
 # Agent root artifacts (exact names, added on creation)
 command.md
 bugs.md
+# FreeAgent Kit / LaTeX build artifacts
+config/markmap/node_modules

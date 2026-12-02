@@ -60,7 +60,6 @@ build/
 /.ignore
 
 # FreeAgent Kit / LaTeX build artifacts
-config/markmap/node_modules/
 *.fls
 *.fdb_latexmk
 *.xdv

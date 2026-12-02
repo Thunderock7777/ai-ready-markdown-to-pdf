@@ -11,9 +11,9 @@ echo This installer will:
 echo   1. Verify or install Pandoc [document converter]
 echo   2. Verify or install LaTeX / XeLaTeX [PDF engine]
 echo   3. Verify or install Node.js ^& npm [JavaScript runtime ^& package manager]
-echo   4. Pre-install and configure all required LaTeX packages
-echo   5. Check [NOT install] optional language runtimes:
-echo      - Python and plotting packages
+echo   4. Verify or install Python [Python runtime]
+echo   5. Pre-install and configure all required LaTeX packages
+echo   6. Check [NOT install] optional language runtimes:
 echo      - C Compiler [gcc]
 echo      - C++ Compiler [g++]
 echo      - Java Runtime [java/javac]
@@ -30,10 +30,10 @@ if not errorlevel 1 (
 )
 
 REM ==========================================
-REM [1/5] CHECKING PANDOC
+REM [1/6] CHECKING PANDOC
 REM ==========================================
 echo ==========================================
-echo [1/5] CHECKING PANDOC
+echo [1/6] CHECKING PANDOC
 echo ==========================================
 
 where pandoc >nul 2>&1
@@ -72,10 +72,10 @@ if not errorlevel 1 (
 echo.
 
 REM ==========================================
-REM [2/5] CHECKING LATEX (XeLaTeX)
+REM [2/6] CHECKING LATEX (XeLaTeX)
 REM ==========================================
 echo ==========================================
-echo [2/5] CHECKING LATEX [XeLaTeX]
+echo [2/6] CHECKING LATEX [XeLaTeX]
 echo ==========================================
 
 where xelatex >nul 2>&1
@@ -115,10 +115,10 @@ if not errorlevel 1 (
 echo.
 
 REM ==========================================
-REM [3/5] CHECKING NODE.JS & NPM
+REM [3/6] CHECKING NODE.JS & NPM
 REM ==========================================
 echo ==========================================
-echo [3/5] CHECKING NODE.JS ^& NPM
+echo [3/6] CHECKING NODE.JS ^& NPM
 echo ==========================================
 
 where node >nul 2>&1
@@ -184,10 +184,89 @@ if not errorlevel 1 (
 echo.
 
 REM ==========================================
-REM [4/5] CONFIGURING LATEX PACKAGES
+REM [4/6] CHECKING PYTHON
 REM ==========================================
 echo ==========================================
-echo [4/5] CONFIGURING LATEX PACKAGES
+echo [4/6] CHECKING PYTHON
+echo ==========================================
+
+set "PY_BIN="
+py -c "import sys" >nul 2>&1
+if not errorlevel 1 (
+    set "PY_BIN=py"
+) else (
+    python -c "import sys" >nul 2>&1
+    if not errorlevel 1 set "PY_BIN=python"
+)
+
+if not defined PY_BIN (
+    if exist "%LOCALAPPDATA%\Programs\Python\Launcher\py.exe" set "PATH=!PATH!;%LOCALAPPDATA%\Programs\Python\Launcher"
+    for /d %%d in ("%LOCALAPPDATA%\Programs\Python\Python3*") do (
+        if exist "%%~d\python.exe" set "PATH=!PATH!;%%~d;%%~d\Scripts"
+    )
+    for /d %%d in ("%ProgramFiles%\Python3*") do (
+        if exist "%%~d\python.exe" set "PATH=!PATH!;%%~d;%%~d\Scripts"
+    )
+    py -c "import sys" >nul 2>&1
+    if not errorlevel 1 (
+        set "PY_BIN=py"
+    ) else (
+        python -c "import sys" >nul 2>&1
+        if not errorlevel 1 set "PY_BIN=python"
+    )
+)
+
+if defined PY_BIN (
+    set "PY_VER="
+    for /f "tokens=*" %%v in ('!PY_BIN! --version 2^>^&1') do (
+        if not defined PY_VER set "PY_VER=%%v"
+    )
+    echo   [OK] Python is installed: !PY_VER!
+) else (
+    echo   [MISSING] Python is not installed.
+    if defined HAS_WINGET (
+        echo   Installing Python 3.12 via winget...
+        winget install --exact --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
+        if exist "%LOCALAPPDATA%\Programs\Python\Launcher\py.exe" set "PATH=!PATH!;%LOCALAPPDATA%\Programs\Python\Launcher"
+        for /d %%d in ("%LOCALAPPDATA%\Programs\Python\Python3*") do (
+            if exist "%%~d\python.exe" set "PATH=!PATH!;%%~d;%%~d\Scripts"
+        )
+        for /d %%d in ("%ProgramFiles%\Python3*") do (
+            if exist "%%~d\python.exe" set "PATH=!PATH!;%%~d;%%~d\Scripts"
+        )
+        py -c "import sys" >nul 2>&1
+        if not errorlevel 1 (
+            set "PY_BIN=py"
+        ) else (
+            python -c "import sys" >nul 2>&1
+            if not errorlevel 1 set "PY_BIN=python"
+        )
+        if defined PY_BIN (
+            echo   [SUCCESS] Python has been installed!
+        ) else (
+            echo   [NOTE] Python was installed. Please reopen terminal if not recognized.
+        )
+    ) else (
+        echo   [ERROR] Windows Package Manager [winget] was not found.
+        echo   Please download and install Python from: https://www.python.org/downloads/
+    )
+)
+if defined PY_BIN (
+    !PY_BIN! -c "import matplotlib, numpy" >nul 2>&1
+    if not errorlevel 1 (
+        echo   [OK] Matplotlib and NumPy: READY - Python code fences can generate plots
+    ) else (
+        echo   [OPTIONAL] Matplotlib/NumPy: NOT INSTALLED
+        echo              To enable Python plots, run: !PY_BIN! -m pip install numpy matplotlib
+    )
+)
+echo.
+
+REM ==========================================
+REM [5/6] CONFIGURING LATEX PACKAGES
+REM ==========================================
+echo ==========================================
+echo [5/6] CONFIGURING LATEX PACKAGES
 echo ==========================================
 
 where initexmf >nul 2>&1
@@ -239,43 +318,13 @@ if "!CONFIGURED_PACKAGES!"=="0" (
 echo.
 
 REM ==========================================
-REM [5/5] CHECKING OPTIONAL LANGUAGE RUNTIMES
+REM [6/6] CHECKING OPTIONAL LANGUAGE RUNTIMES
 REM (These are NOT installed automatically)
 REM ==========================================
 echo ==========================================
-echo [5/5] CHECKING OPTIONAL LANGUAGE RUNTIMES
+echo [6/6] CHECKING OPTIONAL LANGUAGE RUNTIMES
 echo [These are NOT installed automatically]
 echo ==========================================
-
-REM --- Python Check ---
-set "PY_BIN="
-py -c "import sys" >nul 2>&1
-if not errorlevel 1 (
-    set "PY_BIN=py"
-) else (
-    python -c "import sys" >nul 2>&1
-    if not errorlevel 1 set "PY_BIN=python"
-)
-
-if defined PY_BIN (
-    set "PY_VER="
-    for /f "tokens=*" %%v in ('!PY_BIN! --version 2^>^&1') do (
-        if not defined PY_VER set "PY_VER=%%v"
-    )
-    !PY_BIN! -c "import matplotlib, numpy" >nul 2>&1
-    if not errorlevel 1 (
-        echo   [INSTALLED] Python: !PY_VER!
-        echo               Matplotlib and NumPy: READY - Python code fences can generate plots
-    ) else (
-        echo   [INSTALLED] Python: !PY_VER!
-        echo               Matplotlib/NumPy: NOT INSTALLED
-        echo               To enable Python plots, run: !PY_BIN! -m pip install numpy matplotlib
-    )
-) else (
-    echo   [OPTIONAL] Python is NOT installed.
-    echo              Only needed if you execute ```python code fences in Markdown.
-    echo              To install if desired: winget install --exact --id Python.Python.3.12
-)
 
 REM --- C Compiler Check ---
 where gcc >nul 2>&1
@@ -352,8 +401,16 @@ where xelatex >nul 2>&1
 set "XELATEX_OK=%errorlevel%"
 where node >nul 2>&1
 set "NODE_OK=%errorlevel%"
+set "PYTHON_OK=1"
+py -c "import sys" >nul 2>&1
+if not errorlevel 1 (
+    set "PYTHON_OK=0"
+) else (
+    python -c "import sys" >nul 2>&1
+    if not errorlevel 1 set "PYTHON_OK=0"
+)
 
-if "%PANDOC_OK%"=="0" if "%XELATEX_OK%"=="0" if "%NODE_OK%"=="0" (
+if "%PANDOC_OK%"=="0" if "%XELATEX_OK%"=="0" if "%NODE_OK%"=="0" if "%PYTHON_OK%"=="0" (
     color 0A
     echo Core requirements are READY! You can now convert Markdown to PDF and HTML.
     echo.
@@ -369,6 +426,7 @@ if "%PANDOC_OK%"=="0" if "%XELATEX_OK%"=="0" if "%NODE_OK%"=="0" (
     if not "%PANDOC_OK%"=="0" echo - Pandoc could not be verified on PATH.
     if not "%XELATEX_OK%"=="0" echo - XeLaTeX could not be verified on PATH.
     if not "%NODE_OK%"=="0" echo - Node.js could not be verified on PATH.
+    if not "%PYTHON_OK%"=="0" echo - Python could not be verified on PATH.
     echo Please restart your command prompt or install missing tools manually.
 )
 echo.

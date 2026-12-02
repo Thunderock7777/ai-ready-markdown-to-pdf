@@ -70,4 +70,5 @@ config/markmap/node_modules/
 # Agent root artifacts (exact names, added on creation)
 command.md
 bugs.md
-config/markmap/
+config/markmap/node_modules
+config/markmap/vendor

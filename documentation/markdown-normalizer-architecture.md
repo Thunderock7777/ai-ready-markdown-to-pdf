@@ -483,7 +483,10 @@ Preamble collection and structural text
     When a metadata YAML fence is removed from between two non-blank lines,
     a blank separator line is inserted in its place to prevent adjacent
     paragraphs from merging. The `line_map` is updated with the original
-    line index so source-map accuracy is preserved.
+    line index so source-map accuracy is preserved. Leading blank lines and
+    leading `---` lines inside the fence are discarded before the block is
+    parsed, so a blank line immediately after the opener does not suppress
+    title, page-layout or other metadata.
   space_fences(text) -> spaced source
     Ensures an empty line precedes and follows every opening/closing code fence,
     every standalone horizontal rule (---, ***, ___), fenced Divs (:::), and

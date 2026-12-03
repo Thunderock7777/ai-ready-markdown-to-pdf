@@ -348,7 +348,7 @@ local function extract_yaml_fences(text)
     if open_fence then
       if fence_mark(line, open_fence) then
         open_fence = nil
-        while #yaml_buf > 0 and yaml_buf[1]:match("^%s*%-%-%-%s*$") do
+        while #yaml_buf > 0 and (yaml_buf[1]:match("^%s*$") or yaml_buf[1]:match("^%s*%-%-%-%s*$")) do
           table.remove(yaml_buf, 1)
         end
         while #yaml_buf > 0 and yaml_buf[#yaml_buf]:match("^%s*%-%-%-%s*$") do

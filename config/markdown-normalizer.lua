@@ -362,6 +362,10 @@ local function extract_yaml_fences(text)
           end
         end
         yaml_buf = {}
+        if #out > 0 and out[#out]:match("%S") then
+          out[#out + 1] = ""
+          line_map[#out] = orig_idx
+        end
       else
         yaml_buf[#yaml_buf + 1] = line
       end

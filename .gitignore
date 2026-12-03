@@ -71,3 +71,6 @@ command.md
 bugs.md
 # FreeAgent Kit / LaTeX build artifacts
 config/markmap/node_modules
+
+# FreeAgent Kit / LaTeX build artifacts
+config/markmap/node_modules/

@@ -158,9 +158,8 @@ $else$
 \setlength{\headheight}{14.5pt}
 \pagestyle{fancy}
 \fancyhf{}
-\lhead{$if(header-left)$$header-left$$else$Notes$endif$}
-\rhead{\thepage}
-\renewcommand{\headrulewidth}{0.4pt}
+$if(header-left)$\lhead{$header-left$}$endif$
+\makeatletter\@namedef{headrulewidth}{0pt}\makeatother
 $endif$
 
 % ----------------------------------------------------------------- Maths

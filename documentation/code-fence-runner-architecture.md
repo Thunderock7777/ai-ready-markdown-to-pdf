@@ -139,6 +139,15 @@ LaTeX fence policy
     Supported occurrences and definitions of title, author, date, maketitle,
     and tableofcontents are stripped from LaTeX fence content.
 
+  Template-protected command stripping (Bug 3 fix):
+    The function `strip_template_protected_commands` now consumes leading TeX
+    prefix commands (`\global`, `\protected`, `\long`, `\outer`) before
+    stripping core definition commands (`\def`, `\gdef`, `\edef`, `\xdef`, `\let`).
+    Previously, an orphaned prefix (e.g., `\global\def\maketitle{...}`) would
+    crash XeLaTeX. The function `has_scaffolding_redefinition` now also matches
+    `\xdef` via the updated regex `\\[gedx]?def`, closing a gap where `\xdef`
+    silently bypassed the scaffolding detector for `latex`/`latex_unv` blocks.
+
 Cache root and naming
   MD2PDF_CACHE selects the cache directory. If unset, the runner uses TEMP,
   TMPDIR, or "." plus md2pdf_cache. CACHE_SCHEMA is rf4; CACHE_LIMIT is 200;

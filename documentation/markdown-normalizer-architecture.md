@@ -480,6 +480,10 @@ Preamble collection and structural text
     into a document metadata table prior to literal masking, while removing
     the block from body text. Traditional `--- ... ---` blocks are deliberately
     ignored as metadata. Preserves verbatim YAML code listings marked with run=false.
+    When a metadata YAML fence is removed from between two non-blank lines,
+    a blank separator line is inserted in its place to prevent adjacent
+    paragraphs from merging. The `line_map` is updated with the original
+    line index so source-map accuracy is preserved.
   space_fences(text) -> spaced source
     Ensures an empty line precedes and follows every opening/closing code fence,
     every standalone horizontal rule (---, ***, ___), fenced Divs (:::), and

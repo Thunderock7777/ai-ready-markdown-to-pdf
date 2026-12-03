@@ -515,26 +515,29 @@ Version 1.8.9.3 cycle
   Starting count: 0 / 500
 
 Change ledger
-  2026-12-02 | MathJax v3 injects its right-click context menu and info popups directly into <body> with a default z-index of 200–201, causing them to render behind .wb-box-modal-backdrop (z-index: 8800).
-  Override .CtxtMenu_MenuFrame (10050) and .CtxtMenu_ContextMenu / .CtxtMenu_Menu / .CtxtMenu_Info (10051) in config/latex.css so equation menus and popups appear above all whiteboard overlays and toolbars. | source +10 / -0 | 10 / 500 (versioned as 1.8.9.4 PATCH)
 
 Version 1.8.9.4 cycle
   Starting count: 0 / 500
 
 Change ledger
-  2026-12-02 | Fixed setup.bat for compulsory python installation, fixed .gitignore | source +0 / -0 | 10 / 500 (versioned as 1.8.9.5 PATCH)
-  
+  2026-12-02 | MathJax v3 injects its right-click context menu and info popups directly into <body> with a default z-index of 200–201, causing them to render behind .wb-box-modal-backdrop (z-index: 8800). Override .CtxtMenu_MenuFrame (10050) and .CtxtMenu_ContextMenu / .CtxtMenu_Menu / .CtxtMenu_Info (10051) in config/latex.css so equation menus and popups appear above all whiteboard overlays and toolbars. | source +10 / -0 | 10 / 500 (versioned as 1.8.9.4 PATCH)
 
 Version 1.8.9.5 cycle
   Starting count: 0 / 500
 
+Change ledger
+  2026-12-02 | Fixed setup.bat for compulsory python installation, fixed .gitignore | source +0 / -0 | 10 / 500 (versioned as 1.8.9.5 PATCH)
+
+Version 1.8.9.6 cycle
+  Starting count: 0 / 500
 
 Change ledger
-After a version increment, add a new cycle header with the new version and
-reset count. Retain prior entries so the progression remains reviewable.
-Documentation-only or regression-fixture-only changes add a ledger entry with
-`source +0 / -0` if they are otherwise being recorded; they do not consume the
-500-line budget.
+  2026-12-03 | Fix A4 braced page-break `str_fix` crash (BUG 1), unquoted multi-word HTML fence attributes (BUG 2), `latex`/`latex_unv` `\global\def`/`\protected\def` prefix crash and `\xdef` gap (BUG 3), `img` fallback with valid PNG (BUG 4), raw custom `newtheorem` collection (BUG 6); add YAML fence space protection parity in `extract_yaml_fences`; make `header-left` optional with zero-width header rule and no page number in `custom.tex` | source +28 / -3 | 31 / 500 (versioned as 1.8.9.6 PATCH)
+
+Version 1.8.9.7 cycle
+  Starting count: 0 / 500
+
+Change ledger
 
 7. Release readiness
 -------------------

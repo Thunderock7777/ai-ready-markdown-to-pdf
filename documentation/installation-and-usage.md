@@ -149,6 +149,19 @@ add this YAML boolean to the input's metadata block:
 Omit the option or set it to true to keep the rule. Quoted values are not
 booleans; invalid values produce a warning and keep the rule.
 
+Header line & page number
+-------------------------
+The default A4 template no longer prints a page number in the right header,
+and the header rule is zero-width by default. The left header text is set via
+the `header-left` YAML option and is **optional** (no default text).
+
+    ```yaml
+    header-left: "My Notes"
+    ```
+
+Omit `header-left` to leave the left header empty. To restore the page number
+or header rule, add them via `header-includes` in the YAML metadata.
+
 Compile `documentation\compiled-fence-test.md` to check fenced YAML metadata and title-rule options.
 
 Document metadata blocks

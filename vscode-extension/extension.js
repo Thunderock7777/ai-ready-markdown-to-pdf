@@ -1370,7 +1370,10 @@ function activate(context) {
       const key = doc.uri.toString();
       const entry = activePanels.get(key);
       if (!entry || entry.scrollBridgeDisabled) return;
-      const ext = path.extname(doc.fileName || '').toLowerCase();
+      const isVirtualDoc = doc.isUntitled || doc.uri.scheme !== 'file';
+      const ext = isVirtualDoc
+        ? (doc.languageId === 'markdown' ? '.md' : '.txt')
+        : path.extname(doc.fileName || '').toLowerCase();
       if (!SUPPORTED_EXTENSIONS.has(ext)) return;
       const text = doc.getText();
       if (!hasWhiteboardHtmlLayout(text)) return;

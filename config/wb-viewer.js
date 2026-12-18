@@ -12,9 +12,9 @@
       if (!banner) {
         banner = document.createElement('div');
         banner.id = 'wbScrollBridgeBanner';
-        banner.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#fef3c7;border-bottom:1px solid #f59e0b;color:#92400e;padding:8px 12px;text-align:center;font-size:13px;font-weight:600;z-index:10000;box-shadow:0 2px 8px rgba(0,0,0,.15);';
+        banner.style.cssText = 'position:fixed;bottom:0;left:0;right:0;background:#fef3c7;border-top:1px solid #f59e0b;color:#92400e;padding:8px 12px;text-align:center;font-size:13px;font-weight:600;z-index:10000;box-shadow:0 -2px 8px rgba(0,0,0,.15);';
         banner.textContent = msg;
-        document.body.insertBefore(banner, document.body.firstChild);
+        document.body.appendChild(banner);
       }
     }
   }

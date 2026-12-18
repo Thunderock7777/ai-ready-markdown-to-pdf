@@ -1858,10 +1858,97 @@ local function pass_box_fences(text, line_map)
   return table.concat(out, "\n")
 end
 
+-- Unfenced Markdown content indented 4+ spaces (or a tab) is parsed by Pandoc
+-- as an indented code block. Only fenced blocks are code in this workflow, so
+-- strip whole indentation levels from such lines before the real parse.
+-- Fenced code, box fences, and list continuations keep their indentation.
+local function protect_unfenced_indent(text)
+  local function is_list_line(s)
+    return s:match("^%s*[%*%-%+]%s+") ~= nil
+        or s:match("^%s*%d+[%.%]%)]%s+") ~= nil
+        or s:match("^%s*%([%a%d]+%)%s+") ~= nil
+        or s:match("^%s*[%a][%.)]%s+") ~= nil
+  end
+  local out, fence, box_depth, in_list, run_offset = {}, nil, 0, false, nil
+  for line in each_line(text) do
+    local mark = fence_mark(line, fence)
+    if mark then
+      run_offset = nil
+      fence = fence_next(fence, mark)
+      if not fence then in_list = false end
+      out[#out + 1] = line
+    elseif fence then
+      out[#out + 1] = line
+    elseif line:match("^%s*:::+%s*%b{}") then
+      run_offset = nil
+      box_depth = box_depth + 1
+      in_list = false
+      out[#out + 1] = line
+    elseif line:match("^%s*:::+%s*$") then
+      run_offset = nil
+      if box_depth > 0 then box_depth = box_depth - 1 end
+      in_list = false
+      out[#out + 1] = line
+    elseif box_depth > 0 then
+      out[#out + 1] = line
+    else
+      local cur = line:gsub("^\t+", function(t) return string.rep("    ", #t) end)
+      local leading = cur:match("^( +)")
+      if leading and #leading >= 4 then
+        if run_offset then
+          local keep = #leading - run_offset
+          if keep < 0 then keep = 0 end
+          out[#out + 1] = string.rep(" ", keep) .. cur:sub(#leading + 1)
+        elseif in_list then
+          out[#out + 1] = line
+        else
+          run_offset = #leading
+          local body = cur:sub(#leading + 1)
+          in_list = is_list_line(body)
+          out[#out + 1] = body
+        end
+      else
+        run_offset = nil
+        if is_list_line(cur) then in_list = true
+        elseif not cur:match("^%s*$") then in_list = false end
+        out[#out + 1] = line
+      end
+    end
+  end
+  return table.concat(out, "\n")
+end
+
+-- A fence delimiter is valid at any indentation in this workflow, but Pandoc
+-- reads 4+ leading spaces as an indented code block. Strip leading whitespace
+-- from fence lines only, before the box pass and the real parse; fence bodies
+-- and every other line are left untouched.
+local function unindent_fence_lines(text)
+  local out, fence, div_depth = {}, nil, 0
+  for line in each_line(text) do
+    local mark = fence_mark(line, fence)
+    if mark then
+      fence = fence_next(fence, mark)
+      out[#out + 1] = line:gsub("^%s+", "")
+    elseif fence then
+      out[#out + 1] = line
+    elseif line:match("^%s*:::+%s*%b{}") then
+      div_depth = div_depth + 1
+      out[#out + 1] = line:gsub("^%s+", "")
+    elseif line:match("^%s*:::+%s*$") then
+      if div_depth > 0 then div_depth = div_depth - 1 end
+      out[#out + 1] = line:gsub("^%s+", "")
+    else
+      out[#out + 1] = line
+    end
+  end
+  return table.concat(out, "\n")
+end
+
 local function clean(text)
   text = text:gsub("^" .. U(0xFEFF), ""):gsub("\r\n?", "\n")
   local file_meta, line_map
   text, file_meta, line_map = extract_yaml_fences(text)
+  text = unindent_fence_lines(text)
   text = pass_box_fences(text, line_map)
   text = space_fences(text)
   text = normalize_fence_attributes(text)
@@ -1888,6 +1975,7 @@ local function clean(text)
     local masked, restore = mask_literals(text)
     text = restore(pass.apply(masked))
   end
+  text = protect_unfenced_indent(text)
   return text, file_meta
 end
 

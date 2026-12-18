@@ -2607,13 +2607,26 @@ end
 -- ----------------------------------------------------------------------
 -- §6.5  Tables and environment Divs
 -- ----------------------------------------------------------------------
+-- Math that must not be wrapped in a bold font command.
 -- \textbf{\(\begin{cases}..\end{cases}\)} crashes LaTeX INSIDE TABLE CELLS with
 -- "Forbidden control sequence ... \check@nocorr@" (matrices, aligned, cases ... all do).
--- Only in table cells, and only for such math: remove formatting wrappers from
--- the math itself while retaining them on adjacent text. Captions and paragraphs are untouched.
+-- \mathbf{} over accented symbols (\bar, \vec, \tilde, ...) crashes XeTeX with
+-- "Internal error: bad native font flag in map_char_to_glyph" (xdvipdfmx).
+-- Formatting wrappers are dropped from such math while adjacent text stays bold.
+local UNBOLDABLE_MATH = word_set([[
+  bar vec hat tilde dot ddot dddot acute grave check breve overline underline widehat widetilde
+]])
 local function bad_math(t)
-  return t:find("\\begin%s*{") ~= nil or t:find("\\\\") ~= nil
-      or t:find("^&") ~= nil or t:find("[^\\]&") ~= nil     -- alignment &, not \&
+  if t:find("\\begin%s*{") ~= nil or t:find("\\\\") ~= nil
+     or t:find("^&") ~= nil or t:find("[^\\]&") ~= nil then     -- alignment &, not \&
+    return true
+  end
+  for cmd in t:gmatch("\\([%a]+)") do
+    if UNBOLDABLE_MATH[cmd] then
+      return true
+    end
+  end
+  return false
 end
 
 local function inline_with_content(inline, content)

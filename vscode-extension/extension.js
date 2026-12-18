@@ -1147,12 +1147,15 @@ async function openOrUpdatePreview(doc, context) {
         localResourceRoots,
       }
     );
+    const contentHash = crypto.createHash('sha256').update(docText).digest('hex');
     entry = {
       panel,
       docUri: doc.uri,
       buildSeq: 0,
       ignoreEditorScrollUntil: 0,
       scrollTimer: null,
+      contentHash,
+      scrollBridgeDisabled: false,
     };
     activePanels.set(key, entry);
 
@@ -1175,6 +1178,9 @@ async function openOrUpdatePreview(doc, context) {
       } else if (msg.type === 'wb:refresh') {
         const latestDoc = await vscode.workspace.openTextDocument(entry.docUri);
         if (!(await saveIfRealFile(latestDoc))) return;
+        const latestText = latestDoc.getText();
+        entry.contentHash = crypto.createHash('sha256').update(latestText).digest('hex');
+        entry.scrollBridgeDisabled = false;
         await openOrUpdatePreview(latestDoc, context);
       } else if (msg.type === 'wb:previewScrolled') {
         const cfg = vscode.workspace.getConfiguration('whiteboardHtml');
@@ -1357,6 +1363,27 @@ function activate(context) {
       })
     );
   }
+
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeTextDocument(async (event) => {
+      const doc = event.document;
+      const key = doc.uri.toString();
+      const entry = activePanels.get(key);
+      if (!entry || entry.scrollBridgeDisabled) return;
+      const ext = path.extname(doc.fileName || '').toLowerCase();
+      if (!SUPPORTED_EXTENSIONS.has(ext)) return;
+      const text = doc.getText();
+      if (!hasWhiteboardHtmlLayout(text)) return;
+      const currentHash = crypto.createHash('sha256').update(text).digest('hex');
+      if (currentHash === entry.contentHash) return;
+      entry.scrollBridgeDisabled = true;
+      entry.contentHash = currentHash;
+      entry.panel.webview.postMessage({
+        type: 'wb:scrollBridgeDisabled',
+        message: 'Original MD file edited — scroll bridge disabled.',
+      });
+    })
+  );
 }
 
 function deactivate() {

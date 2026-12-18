@@ -485,12 +485,21 @@ side-by-side preview of `page-layout: whiteboard_html` documents (`.md`,
 `.markdown`, `.txt`).
 
 - Open `vscode-extension/` in VS Code and press `F5` to launch an Extension
-  Development Host, or package a `.vsix` with `npx @vscode/vsce package` and
-  install it with `code --install-extension`.
+  Development Host, or run the portable installer:
+  ```cmd
+  vscode-extension\install-vscode-extension.bat
+  ```
+  (installs directly to `%USERPROFILE%\.vscode\extensions` without `vsce`/`npm`).
 - Click the **Open Preview to the Side** icon in the editor title bar (or run
   `Whiteboard HTML: Open Preview to the Side`) to open the side-by-side Webview.
-- Press `Ctrl+S` to re-render the preview automatically; non-`whiteboard_html`
-  documents are skipped with a warning.
+- **Preview updates are manual by default** — the preview only re-renders when you click
+  **Whiteboard HTML: Refresh Preview** or re-open the preview. To enable auto-refresh
+  on save, set `"whiteboardHtml.autoRefreshOnSave": true` in VS Code settings.
+- **Untitled/unsaved documents are supported** — the extension writes the in-memory
+  text to a temp file and builds the preview from it; the editor tab never closes.
+- **Scroll sync disables on edit** — when you edit the source Markdown, a yellow
+  banner appears at the bottom of the preview and scroll synchronization pauses.
+  Click **Refresh Preview** to re-enable it.
 - The extension uses the config filters to build HTML; check the preview
   implementation before assuming PDF-only runner behavior applies here.
 

@@ -538,6 +538,18 @@ Version 1.8.9.7 cycle
   Starting count: 0 / 500
 
 Change ledger
+  2026-12-18 | Accept fence delimiters (```, ~~~) at any indentation; de-indent unfenced content indented 4+ spaces; protect list continuations and fenced code | source +88 / -1 | 89 / 500 (versioned as 1.8.9.8 PATCH)
+
+Version 1.8.9.8 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-12-18 | VS Code extension: portable README paths; untitled/unsaved document preview via temp file (no tab close); autoRefreshOnSave setting (default false); scroll bridge disables on edit with bottom banner; Refresh Preview re-enables scroll sync | source +25 / -16 | 41 / 500 (versioned as 1.8.9.9 PATCH)
+
+Version 1.8.9.9 cycle
+  Starting count: 0 / 500
+
+Change ledger
 
 7. Release readiness
 -------------------

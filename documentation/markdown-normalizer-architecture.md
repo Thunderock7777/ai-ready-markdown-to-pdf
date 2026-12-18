@@ -223,6 +223,16 @@ later passes do not operate on stale placeholders.
    Divs so Pandoc parses their Markdown content. Dynamic \newtheorem declarations
    are automatically added to REGISTRY.DIV_ENVS. Stage B restores their
    original LaTeX environment wrappers.
+ 10. unindent-fence-lines
+    Strip leading whitespace from fence delimiter lines (```..., ~~~..., ::: {…},
+    :::) at any indentation so Pandoc recognizes them at column 0. Fence bodies
+    and non-fence lines are unchanged. Runs immediately after YAML extraction
+    and before `pass_box_fences`.
+ 11. protect-unfenced-indent
+    De-indent unfenced Markdown content indented 4+ spaces (or tab) by subtracting
+    a constant offset per contiguous block, preserving relative indentation.
+    Fenced code, box fences, and list continuations are excluded. Runs at the
+    end of `clean()` after all TEXT_PASSES, so de-indented text reaches Pandoc.
 
 Detailed Stage A call path
   load_cleaned_input -> clean(raw) -> extract_yaml_fences -> TEXT_PASSES in order.

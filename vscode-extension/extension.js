@@ -1080,6 +1080,11 @@ function getVisibleTopLine(docUri) {
   return 0;
 }
 
+async function saveIfRealFile(doc) {
+  if (!doc || doc.isUntitled || doc.uri.scheme !== 'file' || !doc.isDirty) return true;
+  return await doc.save();
+}
+
 /**
  * Opens or refreshes the side-by-side preview for a whiteboard_html document.
  * @param {vscode.TextDocument} doc
@@ -1087,7 +1092,10 @@ function getVisibleTopLine(docUri) {
  */
 async function openOrUpdatePreview(doc, context) {
   if (!doc) return;
-  const ext = path.extname(doc.fileName || '').toLowerCase();
+  const isVirtualDoc = doc.isUntitled || doc.uri.scheme !== 'file';
+  const ext = isVirtualDoc
+    ? (doc.languageId === 'markdown' ? '.md' : '.txt')
+    : path.extname(doc.fileName || '').toLowerCase();
   if (!SUPPORTED_EXTENSIONS.has(ext)) {
     vscode.window.showWarningMessage(
       'Whiteboard HTML Preview only supports .md, .markdown, and .txt files.'
@@ -1103,6 +1111,13 @@ async function openOrUpdatePreview(doc, context) {
     return;
   }
 
+  let inputPath = doc.uri.fsPath;
+  if (isVirtualDoc) {
+    const name = 'wb-preview-' + crypto.createHash('sha1').update(doc.uri.toString()).digest('hex') + ext;
+    inputPath = path.join(os.tmpdir(), name);
+    await vscode.workspace.fs.writeFile(vscode.Uri.file(inputPath), Buffer.from(docText, 'utf8'));
+  }
+
   const configDir = await resolveConfigDir(doc.uri, context);
   if (!configDir) {
     vscode.window.showErrorMessage(
@@ -1112,7 +1127,7 @@ async function openOrUpdatePreview(doc, context) {
   }
 
   const key = doc.uri.toString();
-  const docDir = path.dirname(doc.uri.fsPath);
+  const docDir = isVirtualDoc ? path.dirname(inputPath) : path.dirname(doc.uri.fsPath);
   const repoRoot = path.dirname(configDir);
   const localResourceRoots = [
     vscode.Uri.file(configDir),
@@ -1159,9 +1174,7 @@ async function openOrUpdatePreview(doc, context) {
         vscode.window.showInformationMessage(`Saved ${path.basename(targetUri.fsPath)}`);
       } else if (msg.type === 'wb:refresh') {
         const latestDoc = await vscode.workspace.openTextDocument(entry.docUri);
-        if (latestDoc.isDirty) {
-          await latestDoc.save();
-        }
+        if (!(await saveIfRealFile(latestDoc))) return;
         await openOrUpdatePreview(latestDoc, context);
       } else if (msg.type === 'wb:previewScrolled') {
         const cfg = vscode.workspace.getConfiguration('whiteboardHtml');
@@ -1188,7 +1201,7 @@ async function openOrUpdatePreview(doc, context) {
   const cfg = vscode.workspace.getConfiguration('whiteboardHtml');
   try {
     const { html, sourceMap } = await buildWhiteboardHtml({
-      inputPath: doc.uri.fsPath,
+      inputPath,
       configDir,
       pandocPath: cfg.get('pandocPath') || 'pandoc',
       texluaPath: cfg.get('texluaPath') || 'texlua',
@@ -1232,9 +1245,7 @@ function activate(context) {
         vscode.window.showWarningMessage('Open a whiteboard_html Markdown/text document first.');
         return;
       }
-      if (editor.document.isDirty) {
-        await editor.document.save();
-      }
+      if (!(await saveIfRealFile(editor.document))) return;
       await openOrUpdatePreview(editor.document, context);
     })
   );
@@ -1256,7 +1267,7 @@ function activate(context) {
       }
       if (!targetEntry) {
         if (activeEd) {
-          if (activeEd.document.isDirty) await activeEd.document.save();
+          if (!(await saveIfRealFile(activeEd.document))) return;
           await openOrUpdatePreview(activeEd.document, context);
         } else {
           vscode.window.showWarningMessage('No active Whiteboard HTML preview to refresh.');
@@ -1264,9 +1275,7 @@ function activate(context) {
         return;
       }
       const doc = await vscode.workspace.openTextDocument(targetEntry.docUri);
-      if (doc.isDirty) {
-        await doc.save();
-      }
+      if (!(await saveIfRealFile(doc))) return;
       await openOrUpdatePreview(doc, context);
     })
   );

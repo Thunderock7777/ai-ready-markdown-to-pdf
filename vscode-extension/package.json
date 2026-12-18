@@ -94,6 +94,11 @@
           "type": "string",
           "default": "https://raw.githubusercontent.com/Thunderock7777/ai-ready-markdown-to-pdf/main/config",
           "description": "Public GitHub raw base URL for downloading config/ filters and assets when not found locally."
+        },
+        "whiteboardHtml.autoRefreshOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically refresh the preview when the document is saved. When disabled, preview only updates via refresh buttons."
         }
       }
     }

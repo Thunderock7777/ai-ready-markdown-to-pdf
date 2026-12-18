@@ -1317,14 +1317,17 @@ function activate(context) {
     })
   );
 
-  context.subscriptions.push(
-    vscode.workspace.onDidSaveTextDocument(async (doc) => {
-      const key = doc.uri.toString();
-      if (!activePanels.has(key)) return;
-      if (!hasWhiteboardHtmlLayout(doc.getText())) return;
-      await openOrUpdatePreview(doc, context);
-    })
-  );
+  const cfg = vscode.workspace.getConfiguration('whiteboardHtml');
+  if (cfg.get('autoRefreshOnSave') === true) {
+    context.subscriptions.push(
+      vscode.workspace.onDidSaveTextDocument(async (doc) => {
+        const key = doc.uri.toString();
+        if (!activePanels.has(key)) return;
+        if (!hasWhiteboardHtmlLayout(doc.getText())) return;
+        await openOrUpdatePreview(doc, context);
+      })
+    );
+  }
 
   if (typeof vscode.window.onDidChangeTextEditorVisibleRanges === 'function') {
     context.subscriptions.push(

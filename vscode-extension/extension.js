@@ -1186,6 +1186,7 @@ async function openOrUpdatePreview(doc, context) {
       } else if (msg.type === 'wb:previewScrolled') {
         const cfg = vscode.workspace.getConfiguration('whiteboardHtml');
         if (cfg.get('scrollSync') === false) return;
+        if (entry.scrollBridgeDisabled) return;
         const targetLine = Math.max(0, Number(msg.line) || 0);
         const editors = vscode.window.visibleTextEditors || [];
         const editor = editors.find((ed) => ed.document && ed.document.uri.toString() === key);

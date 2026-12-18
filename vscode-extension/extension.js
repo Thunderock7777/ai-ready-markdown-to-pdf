@@ -1346,6 +1346,7 @@ function activate(context) {
         if (!entry) return;
         const cfg = vscode.workspace.getConfiguration('whiteboardHtml');
         if (cfg.get('scrollSync') === false) return;
+        if (entry.scrollBridgeDisabled) return;
         if (Date.now() < entry.ignoreEditorScrollUntil) return;
 
         const topLine = event.visibleRanges[0].start.line;
@@ -1355,6 +1356,7 @@ function activate(context) {
           entry.scrollTimer = null;
           if (!activePanels.has(key)) return;
           if (Date.now() < entry.ignoreEditorScrollUntil) return;
+          if (entry.scrollBridgeDisabled) return;
           entry.panel.webview.postMessage({
             type: 'wb:scrollTo',
             topLine,

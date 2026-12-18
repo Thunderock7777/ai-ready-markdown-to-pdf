@@ -616,6 +616,7 @@ function transformHtmlForWebview(html, opts) {
     `font-src ${cspSource} data: https://cdn.jsdelivr.net`,
     `img-src ${cspSource} data: blob: https:`,
     `connect-src ${cspSource} https://cdn.jsdelivr.net`,
+    `worker-src 'none'`,
   ].join('; ');
   const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${cspPolicy}">\n`;
   const previewCss = `<style id="wbVsCodePreviewCss">

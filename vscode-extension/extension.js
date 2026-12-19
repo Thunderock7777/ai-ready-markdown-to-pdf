@@ -1003,7 +1003,7 @@ body { padding-top: 12px !important; }
     btn.id = 'wbVsCodeGoToSourceBtn';
     btn.type = 'button';
     btn.title = 'Go to this position in the Markdown/text file';
-    btn.textContent = '⌖ Go to MD';
+    btn.textContent = '⌖ Jump to Content';
     btn.style.cssText = 'position:fixed;top:10px;right:112px;z-index:8700;cursor:pointer;padding:5px 11px;border-radius:999px;border:1px solid rgba(128,128,128,0.45);background:rgba(30,30,36,0.82);color:#f4f4f5;font-size:12px;font-weight:600;backdrop-filter:blur(6px);box-shadow:0 2px 8px rgba(0,0,0,0.2);';
     btn.addEventListener('click', function() {
       if (api) api.postMessage({ type: 'wb:revealSource', line: currentSourceLine() });

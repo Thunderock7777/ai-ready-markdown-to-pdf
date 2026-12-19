@@ -955,6 +955,22 @@ body { padding-top: 12px !important; }
     }, 16);
   }
 
+  function currentSourceLine() {
+    var modal = getActiveModalBox();
+    var targetLine;
+    if (modal) {
+      var maxModalScroll = Math.max(0, modal.modalBody.scrollHeight - modal.modalBody.clientHeight);
+      var mAnchors = buildScopedAnchors(modal.modalBody, modal.boxIdx, modal.startLine, modal.endLine, modal.modalBody.scrollTop, maxModalScroll);
+      targetLine = interpYToLine(mAnchors, modal.modalBody.scrollTop);
+    } else {
+      var maxLine = Math.max(1, (meta.totalLines || 1) - 1);
+      var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      var wAnchors = buildScopedAnchors(null, -1, 0, maxLine, window.scrollY, maxScroll);
+      targetLine = interpYToLine(wAnchors, window.scrollY);
+    }
+    return snapOutsideCodeSpans(targetLine);
+  }
+
   window.addEventListener('message', function(event) {
     var msg = event && event.data;
     if (!msg) return;
@@ -981,6 +997,20 @@ body { padding-top: 12px !important; }
     document.body.appendChild(btn);
   }
 
+  function injectGoToSourceButton() {
+    if (document.getElementById('wbVsCodeGoToSourceBtn') || !document.body) return;
+    var btn = document.createElement('button');
+    btn.id = 'wbVsCodeGoToSourceBtn';
+    btn.type = 'button';
+    btn.title = 'Go to this position in the Markdown/text file';
+    btn.textContent = '⌖ Go to MD';
+    btn.style.cssText = 'position:fixed;top:10px;right:112px;z-index:8700;cursor:pointer;padding:5px 11px;border-radius:999px;border:1px solid rgba(128,128,128,0.45);background:rgba(30,30,36,0.82);color:#f4f4f5;font-size:12px;font-weight:600;backdrop-filter:blur(6px);box-shadow:0 2px 8px rgba(0,0,0,0.2);';
+    btn.addEventListener('click', function() {
+      if (api) api.postMessage({ type: 'wb:revealSource', line: currentSourceLine() });
+    });
+    document.body.appendChild(btn);
+  }
+
   function initMermaidDiagrams() {
     if (!window.mermaid) return;
     var isDark = document.body && (document.body.classList.contains('vscode-dark') || document.body.classList.contains('vscode-high-contrast'));
@@ -997,6 +1027,7 @@ body { padding-top: 12px !important; }
     syncVsCodeTheme();
     initMermaidDiagrams();
     injectRefreshButton();
+    injectGoToSourceButton();
     if (typeof MutationObserver === 'function' && document.body) {
       new MutationObserver(syncVsCodeTheme).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     }
@@ -1195,6 +1226,18 @@ async function openOrUpdatePreview(doc, context) {
         entry.ignoreEditorScrollUntil = Date.now() + 260;
         const pos = new vscode.Position(clamped, 0);
         editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.AtTop);
+      } else if (msg.type === 'wb:revealSource') {
+        if (entry.scrollBridgeDisabled) {
+          vscode.window.showInformationMessage('Preview is stale — click Refresh Preview first.');
+          return;
+        }
+        const targetLine = Math.max(0, Number(msg.line) || 0);
+        const editor = (vscode.window.visibleTextEditors || [])
+          .find((ed) => ed.document && ed.document.uri.toString() === key);
+        if (!editor) return;
+        const pos = new vscode.Position(Math.min(targetLine, Math.max(0, editor.document.lineCount - 1)), 0);
+        editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.AtTop);
+        entry.ignoreEditorScrollUntil = Date.now() + 260;
       }
     });
   } else if (!entry.panel.visible) {

@@ -372,7 +372,7 @@ function Math(el)
       return "\\text{" .. inner .. "}"
     end
     changed = true
-    return uni
+    return "\\text{" .. uni .. "}"
   end)
   if not changed then return nil end
   return pandoc.Math(el.mathtype, out)

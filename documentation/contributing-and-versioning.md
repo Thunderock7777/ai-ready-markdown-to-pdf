@@ -556,6 +556,12 @@ Version 1.8.10 cycle
   Starting count: 0 / 500
 
 Change ledger
+  2026-12-19 | General LaTeX text-symbol rendering in whiteboard_html: Math filter converts `\text{...}` payloads via Pandoc's own LaTeX reader to Unicode, so textcomp commands (\AA, \ae, \copyright, \S, …) render as glyphs instead of literal command names in MathJax; no hardcoded command table | source +25 / -0 | 25 / 500 (versioned as 1.8.10.1 PATCH)
+
+Version 1.8.10.1 cycle
+  Starting count: 0 / 500
+
+Change ledger
 
 7. Release readiness
 -------------------

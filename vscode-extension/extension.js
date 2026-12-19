@@ -1243,12 +1243,12 @@ async function openOrUpdatePreview(doc, context) {
         const cfg = vscode.workspace.getConfiguration('whiteboardHtml');
         if (cfg.get('scrollSync') === false) return;
         if (entry.scrollBridgeDisabled) return;
+        if (Date.now() < entry.ignoreEditorScrollUntil) return;
         const targetLine = Math.max(0, Number(msg.line) || 0);
         const editors = vscode.window.visibleTextEditors || [];
         const editor = editors.find((ed) => ed.document && ed.document.uri.toString() === key);
         if (!editor) return;
         const clamped = Math.min(Math.max(0, editor.document.lineCount - 1), targetLine);
-        entry.ignoreEditorScrollUntil = Date.now() + 260;
         const pos = new vscode.Position(clamped, 0);
         editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.AtTop);
       } else if (msg.type === 'wb:revealSource') {
@@ -1260,6 +1260,7 @@ async function openOrUpdatePreview(doc, context) {
           .find((ed) => ed.document && ed.document.uri.toString() === key);
         if (!editor || !editor.visibleRanges || !editor.visibleRanges.length) return;
         const topLine = Math.max(0, editor.visibleRanges[0].start.line);
+        entry.ignoreEditorScrollUntil = Date.now() + 500;
         entry.panel.webview.postMessage({
           type: 'wb:scrollTo',
           topLine,

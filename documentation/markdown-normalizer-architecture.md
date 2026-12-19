@@ -223,6 +223,16 @@ later passes do not operate on stale placeholders.
    Divs so Pandoc parses their Markdown content. Dynamic \newtheorem declarations
    are automatically added to REGISTRY.DIV_ENVS. Stage B restores their
    original LaTeX environment wrappers.
+ 10. unindent-fence-lines
+    Strip leading whitespace from fence delimiter lines (```..., ~~~..., ::: {…},
+    :::) at any indentation so Pandoc recognizes them at column 0. Fence bodies
+    and non-fence lines are unchanged. Runs immediately after YAML extraction
+    and before `pass_box_fences`.
+ 11. protect-unfenced-indent
+    De-indent unfenced Markdown content indented 4+ spaces (or tab) by subtracting
+    a constant offset per contiguous block, preserving relative indentation.
+    Fenced code, box fences, and list continuations are excluded. Runs at the
+    end of `clean()` after all TEXT_PASSES, so de-indented text reaches Pandoc.
 
 Detailed Stage A call path
   load_cleaned_input -> clean(raw) -> extract_yaml_fences -> TEXT_PASSES in order.
@@ -239,8 +249,10 @@ Detailed Stage A call path
   environments.
   envs_to_divs writes Div markers into text; pandoc.read parses them; later
   div_fix replaces those marker Divs with RawBlock begin/end wrappers.
-  pass_color_fences translates ```color ... ``` fences into Pandoc fenced Divs
-  (::: {.box ...}) before Pandoc parses, preserving inner code fences.
+  pass_box_fences translates ```marginbox```, ```tcolorbox``` and ```vbox```
+  fences into standard LaTeX box environments (LIFO for nested boxes) before
+  the AST passes; `pass_color_fences` and the ```color``` fence do not exist
+  in the current source.
 
 STAGE B: AST passes
 -------------------
@@ -478,6 +490,13 @@ Preamble collection and structural text
     into a document metadata table prior to literal masking, while removing
     the block from body text. Traditional `--- ... ---` blocks are deliberately
     ignored as metadata. Preserves verbatim YAML code listings marked with run=false.
+    When a metadata YAML fence is removed from between two non-blank lines,
+    a blank separator line is inserted in its place to prevent adjacent
+    paragraphs from merging. The `line_map` is updated with the original
+    line index so source-map accuracy is preserved. Leading blank lines and
+    leading `---` lines inside the fence are discarded before the block is
+    parsed, so a blank line immediately after the opener does not suppress
+    title, page-layout or other metadata.
   space_fences(text) -> spaced source
     Ensures an empty line precedes and follows every opening/closing code fence,
     every standalone horizontal rule (---, ***, ___), fenced Divs (:::), and

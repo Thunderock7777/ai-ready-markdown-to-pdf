@@ -723,7 +723,7 @@ local function has_scaffolding_redefinition(text)
   for name in pairs(SCAFFOLDING_MACROS) do
     local pat_name = name:gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
     if text:match("\\re?newcommand%*?%s*{?%s*\\" .. pat_name .. "%f[%A]") or
-       text:match("\\[ged]?def%s*\\" .. pat_name .. "%f[%A]") or
+       text:match("\\[gedx]?def%s*\\" .. pat_name .. "%f[%A]") or
        text:match("\\let%s*\\" .. pat_name .. "%f[%A]") or
        text:match("\\providecommand%*?%s*{?%s*\\" .. pat_name .. "%f[%A]") or
        text:match("\\DeclareRobustCommand%*?%s*{?%s*\\" .. pat_name .. "%f[%A]") then
@@ -946,25 +946,41 @@ local function strip_template_protected_commands(text)
     NewDocumentCommand = true, RenewDocumentCommand = true,
     ProvideDocumentCommand = true, DeclareDocumentCommand = true,
   }
+  local prefix_commands = {
+    global = true, protected = true, long = true, outer = true,
+  }
   while i <= #text do
     if text:sub(i, i) == "\\" then
       local command, after = read_control_word(text, i)
-      local def_name = command and definition_commands[command]
-      if command == "def" or command == "gdef" or command == "edef" or command == "xdef" or command == "let"
-          or def_name then
-        local j = after
+      local def_cmd, def_after = command, after
+      if def_cmd and prefix_commands[def_cmd] then
+        local p = skip_space(text, def_after)
+        while text:sub(p, p) == "\\" do
+          local next_cmd, next_after = read_control_word(text, p)
+          if next_cmd and prefix_commands[next_cmd] then
+            p = skip_space(text, next_after)
+          else
+            def_cmd, def_after = next_cmd, next_after
+            break
+          end
+        end
+      end
+      local is_prim_def = def_cmd == "def" or def_cmd == "gdef" or def_cmd == "edef" or def_cmd == "xdef" or def_cmd == "let"
+      local def_name = (def_cmd == command) and command and definition_commands[command]
+      if is_prim_def or def_name then
+        local j = def_after
         if def_name then
           j = skip_space(text, j)
           if text:sub(j, j) == "*" then j = j + 1 end
         end
-        local finish = scaffold_definition_end(text, i, command, j)
+        local finish = scaffold_definition_end(text, i, def_cmd, j)
         if finish then
           local target = select(1, read_macro_target(text, j))
           removed[#removed + 1] = "\\" .. (target or "maketitle")
           i = finish + 1
         else
-          out[#out + 1] = text:sub(i, i)
-          i = i + 1
+          out[#out + 1] = text:sub(i, after - 1)
+          i = after
         end
       elseif command == "maketitle" or command == "tableofcontents" then
         removed[#removed + 1] = "\\" .. command
@@ -2330,9 +2346,23 @@ local function render(el, spec, res)
   end
 
   local figs = a["figures"] == "false" and {} or res.figs
-  if #figs == 0 and a["figures"] ~= "false" and a["img"] and file_exists(a["img"]) then figs = { a["img"] } end
+  if #figs == 0 and a["figures"] ~= "false" and a["img"] and a["img"] ~= "" then
+    local img_p = slash(a["img"])
+    if not img_p:match("^%a:/") and img_p:sub(1, 1) ~= "/" then
+      img_p = normalize_posix_path(get_html_working_dir() .. "/" .. img_p)
+    else
+      img_p = normalize_posix_path(img_p)
+    end
+    if file_exists(to_os_path(img_p)) then
+      figs = { img_p }
+    elseif file_exists(a["img"]) then
+      figs = { slash(a["img"]) }
+    else
+      warn("expected image not found: " .. a["img"])
+    end
+  end
   for _, p in ipairs(figs) do
-    if file_exists(p) then
+    if file_exists(to_os_path(p)) or file_exists(p) then
       local img_attr = pandoc.Attr("", {}, {})
       if a["width"] then img_attr.attributes["width"] = a["width"] end
       local img = pandoc.Image({}, p, "", img_attr)

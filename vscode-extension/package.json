@@ -23,6 +23,7 @@
   "activationEvents": [
     "onCommand:whiteboardHtml.openPreviewToSide",
     "onCommand:whiteboardHtml.refreshPreview",
+    "onCommand:whiteboardHtml.jumpToContent",
     "onCommand:whiteboardHtml.updateConfigFromRepo",
     "onCommand:whiteboardHtml.runSetup"
   ],
@@ -38,6 +39,11 @@
         "command": "whiteboardHtml.refreshPreview",
         "title": "Whiteboard HTML: Refresh Preview",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "whiteboardHtml.jumpToContent",
+        "title": "Whiteboard HTML: Jump to Content",
+        "icon": "$(arrow-right)"
       },
       {
         "command": "whiteboardHtml.updateConfigFromRepo",
@@ -57,6 +63,11 @@
         },
         {
           "command": "whiteboardHtml.refreshPreview",
+          "when": "activeWebviewPanelId == 'whiteboardHtmlPreview'",
+          "group": "navigation"
+        },
+        {
+          "command": "whiteboardHtml.jumpToContent",
           "when": "activeWebviewPanelId == 'whiteboardHtmlPreview'",
           "group": "navigation"
         }
@@ -94,6 +105,11 @@
           "type": "string",
           "default": "https://raw.githubusercontent.com/Thunderock7777/ai-ready-markdown-to-pdf/main/config",
           "description": "Public GitHub raw base URL for downloading config/ filters and assets when not found locally."
+        },
+        "whiteboardHtml.autoRefreshOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically refresh the preview when the document is saved. When disabled, preview only updates via refresh buttons."
         }
       }
     }

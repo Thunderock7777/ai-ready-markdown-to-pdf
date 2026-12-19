@@ -288,9 +288,17 @@ function resolveToolPath(configured, fallbacks) {
  * @returns {Promise<{ stdout: string, stderr: string }>}
  */
 function execFileAsync(cmd, args, opts) {
-  const options = Object.assign({ windowsHide: true, maxBuffer: 32 * 1024 * 1024 }, opts || {});
+  const { timeoutMs, ...rest } = opts || {};
+  const options = Object.assign(
+    {
+      windowsHide: true,
+      maxBuffer: 32 * 1024 * 1024,
+      timeout: typeof timeoutMs === 'number' ? timeoutMs : 60000,
+    },
+    rest
+  );
   return new Promise((resolve, reject) => {
-    cp.execFile(cmd, args, options, (err, stdout, stderr) => {
+    const child = cp.execFile(cmd, args, options, (err, stdout, stderr) => {
       if (err) {
         const detail = (stderr || stdout || err.message || '').trim();
         const wrapped = new Error(`${path.basename(cmd)} failed: ${detail}`);
@@ -300,6 +308,7 @@ function execFileAsync(cmd, args, opts) {
       }
       resolve({ stdout: String(stdout || ''), stderr: String(stderr || '') });
     });
+    if (child.stdin) child.stdin.end();
   });
 }
 
@@ -349,23 +358,22 @@ async function buildWhiteboardHtml(params) {
   const graphPayload = path.join(workDir, `${baseName}_graph.json`);
   const sourceMapPath = path.join(workDir, `${baseName}_source_map.json`);
   const htmlOutput = path.join(workDir, `${baseName}.html`);
-
   const env = Object.assign({}, process.env, {
     MD2PDF_WORKING_DIR: docDir,
+    MD2PDF_CACHE: cacheDir,
     MD2PDF_CACHE_ROOT: cacheDir,
     MD2PDF_CONFIG_DIR: configDir,
     MD2PDF_GRAPH_JSON: '',
     MD2PDF_GRAPH_VENDOR: '',
     MD2PDF_MARKMAP_DIR: '',
     MD2PDF_SOURCE_MAP_JSON: sourceMapPath,
+    MD2PDF_CONFIRM_EXEC: '0',
   });
-  // Remove inherited confirmation overrides so the runner uses its default policy.
-  delete env.MD2PDF_CONFIRM_EXEC;
+  // Remove per-language confirmation overrides so MD2PDF_CONFIRM_EXEC applies uniformly.
   delete env.MD2PDF_CONFIRM_PYTHON;
   delete env.MD2PDF_CONFIRM_C;
   delete env.MD2PDF_CONFIRM_CPP;
   delete env.MD2PDF_CONFIRM_JAVA;
-
   try {
     await execFileAsync(
       pandocPath,
@@ -572,7 +580,10 @@ function transformHtmlForWebview(html, opts) {
     if (/^(https?:|data:|blob:|vscode-resource:|vscode-webview-resource:|#)/i.test(srcVal)) {
       return match;
     }
-    const cleanRel = srcVal.split(/[?#]/)[0];
+    let cleanRel = srcVal.split(/[?#]/)[0];
+    try {
+      cleanRel = decodeURIComponent(cleanRel);
+    } catch (_) {}
     const absImg = path.isAbsolute(cleanRel) ? cleanRel : path.resolve(docDir, cleanRel);
     if (!fs.existsSync(absImg)) return match;
     return `${prefix}${webview.asWebviewUri(vscode.Uri.file(absImg)).toString()}${suffix}`;
@@ -605,6 +616,7 @@ function transformHtmlForWebview(html, opts) {
     `font-src ${cspSource} data: https://cdn.jsdelivr.net`,
     `img-src ${cspSource} data: blob: https:`,
     `connect-src ${cspSource} https://cdn.jsdelivr.net`,
+    `worker-src 'none'`,
   ].join('; ');
   const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${cspPolicy}">\n`;
   const previewCss = `<style id="wbVsCodePreviewCss">
@@ -890,14 +902,14 @@ body { padding-top: 12px !important; }
   var ignoreScrollUntil = 0;
   var scrollTimer = 0;
 
-  function scrollToEditorLine(line, totalLines) {
-    if (!meta.scrollSync) return;
-    if (isLineInCollapsedRanges(line, meta.codeSpans || [])) return;
+  function scrollToEditorLine(line, totalLines, force) {
+    if (!meta.scrollSync && !force) return;
+    if (!force && isLineInCollapsedRanges(line, meta.codeSpans || [])) return;
     var modal = getActiveModalBox();
     if (modal) {
       if (line < modal.startLine || line > modal.endLine) return;
       var mCollapsed = getCollapsedBoxRanges(modal.modalBody);
-      if (isLineInCollapsedRanges(line, mCollapsed)) return;
+      if (!force && isLineInCollapsedRanges(line, mCollapsed)) return;
       ignoreScrollUntil = Date.now() + 220;
       var maxModalScroll = Math.max(0, modal.modalBody.scrollHeight - modal.modalBody.clientHeight);
       var mAnchors = buildScopedAnchors(modal.modalBody, modal.boxIdx, modal.startLine, modal.endLine, modal.modalBody.scrollTop, maxModalScroll);
@@ -906,7 +918,7 @@ body { padding-top: 12px !important; }
     }
 
     var wCollapsed = getCollapsedBoxRanges(null);
-    if (isLineInCollapsedRanges(line, wCollapsed)) return;
+    if (!force && isLineInCollapsedRanges(line, wCollapsed)) return;
     ignoreScrollUntil = Date.now() + 220;
     var maxLine = Math.max(1, (totalLines || meta.totalLines || 1) - 1);
     var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
@@ -943,31 +955,72 @@ body { padding-top: 12px !important; }
     }, 16);
   }
 
+  function jumpToContent(line, totalLines) {
+    var boxes = meta.boxes || [];
+    var target = -1;
+    for (var i = 0; i < boxes.length; i += 1) {
+      var b = boxes[i];
+      if (line >= b.startLine && line <= b.endLine &&
+          (target < 0 || (b.endLine - b.startLine) < (boxes[target].endLine - boxes[target].startLine))) {
+        target = i;
+      }
+    }
+    var active = getActiveModalBox();
+    var modalEl = document.getElementById('wbBoxModal');
+    var activeDet = modalEl && modalEl.__wbActiveDet;
+    var activeIdx = activeDet ? Number(activeDet.getAttribute('data-wb-box-idx')) : -1;
+    function closeModal() {
+      var closeBtn = document.getElementById('btnBoxModalClose');
+      if (closeBtn) closeBtn.click();
+    }
+    if (target < 0) {
+      if (active) { closeModal(); setTimeout(function() { scrollToEditorLine(line, totalLines, true); }, 40); }
+      else scrollToEditorLine(line, totalLines, true);
+      return;
+    }
+    if (activeIdx === target) {
+      scrollToEditorLine(line, totalLines, true);
+      return;
+    }
+    var chain = [];
+    var cur = target;
+    while (cur >= 0 && chain.length < 64) {
+      chain.unshift(cur);
+      cur = boxes[cur] ? boxes[cur].parentIdx : -1;
+    }
+    var inlineMode = !!(document.body && document.body.classList && document.body.classList.contains('wb-boxes-inline'));
+    if (!inlineMode && active) closeModal();
+    var outerDet = document.querySelector('details[data-wb-box-idx="' + chain[0] + '"]');
+    if (outerDet && outerDet.getBoundingClientRect) {
+      var bar = document.getElementById('floatingToolbar');
+      var barH = bar ? (bar.offsetHeight || 0) : 0;
+      var oy = Math.max(0, (window.scrollY || window.pageYOffset || 0) + outerDet.getBoundingClientRect().top - barH - 16);
+      window.scrollTo({ top: oy, behavior: 'instant' });
+      ignoreScrollUntil = Date.now() + 260;
+    }
+    for (var k = 0; k < chain.length; k += 1) {
+      var d = document.querySelector('details[data-wb-box-idx="' + chain[k] + '"]');
+      if (inlineMode) {
+        if (d) d.open = true;
+      } else {
+        var s = d && d.querySelector ? d.querySelector(':scope > summary') : null;
+        if (s) s.click();
+      }
+    }
+    if (inlineMode) scrollToEditorLine(line, totalLines, true);
+    else setTimeout(function() { scrollToEditorLine(line, totalLines, true); }, 40);
+  }
+
   window.addEventListener('message', function(event) {
     var msg = event && event.data;
     if (!msg) return;
     if (msg.type === 'wb:scrollTo') {
-      scrollToEditorLine(msg.topLine || 0, msg.totalLines || meta.totalLines);
+      if (msg.force) jumpToContent(msg.topLine || 0, msg.totalLines || meta.totalLines);
+      else scrollToEditorLine(msg.topLine || 0, msg.totalLines || meta.totalLines);
     }
   });
 
   window.addEventListener('scroll', emitPreviewScroll, { passive: true });
-
-  function injectRefreshButton() {
-    if (document.getElementById('wbVsCodeRefreshBtn') || !document.body) return;
-    var btn = document.createElement('button');
-    btn.id = 'wbVsCodeRefreshBtn';
-    btn.type = 'button';
-    btn.title = 'Refresh Whiteboard HTML Preview';
-    btn.textContent = '↻ Refresh';
-    btn.style.cssText = 'position:fixed;top:10px;right:14px;z-index:8700;cursor:pointer;padding:5px 11px;border-radius:999px;border:1px solid rgba(128,128,128,0.45);background:rgba(30,30,36,0.82);color:#f4f4f5;font-size:12px;font-weight:600;backdrop-filter:blur(6px);box-shadow:0 2px 8px rgba(0,0,0,0.2);';
-    btn.addEventListener('click', function() {
-      btn.disabled = true;
-      btn.textContent = '↻ Refreshing…';
-      if (api) api.postMessage({ type: 'wb:refresh' });
-    });
-    document.body.appendChild(btn);
-  }
 
   function initMermaidDiagrams() {
     if (!window.mermaid) return;
@@ -984,7 +1037,6 @@ body { padding-top: 12px !important; }
     tagBoxIndices();
     syncVsCodeTheme();
     initMermaidDiagrams();
-    injectRefreshButton();
     if (typeof MutationObserver === 'function' && document.body) {
       new MutationObserver(syncVsCodeTheme).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     }
@@ -1050,7 +1102,7 @@ function renderStatusHtml(title, message) {
 </html>`;
 }
 
-/** @type {Map<string, { panel: vscode.WebviewPanel, docUri: vscode.Uri, buildSeq: number, ignoreEditorScrollUntil: number, scrollTimer: NodeJS.Timeout | null }>} */
+/** @type {Map<string, { panel: vscode.WebviewPanel, docUri: vscode.Uri, buildSeq: number, ignoreEditorScrollUntil: number }>} */
 const activePanels = new Map();
 
 /**
@@ -1069,6 +1121,11 @@ function getVisibleTopLine(docUri) {
   return 0;
 }
 
+async function saveIfRealFile(doc) {
+  if (!doc || doc.isUntitled || doc.uri.scheme !== 'file' || !doc.isDirty) return true;
+  return await doc.save();
+}
+
 /**
  * Opens or refreshes the side-by-side preview for a whiteboard_html document.
  * @param {vscode.TextDocument} doc
@@ -1076,7 +1133,10 @@ function getVisibleTopLine(docUri) {
  */
 async function openOrUpdatePreview(doc, context) {
   if (!doc) return;
-  const ext = path.extname(doc.fileName || '').toLowerCase();
+  const isVirtualDoc = doc.isUntitled || doc.uri.scheme !== 'file';
+  const ext = isVirtualDoc
+    ? (doc.languageId === 'markdown' ? '.md' : '.txt')
+    : path.extname(doc.fileName || '').toLowerCase();
   if (!SUPPORTED_EXTENSIONS.has(ext)) {
     vscode.window.showWarningMessage(
       'Whiteboard HTML Preview only supports .md, .markdown, and .txt files.'
@@ -1092,6 +1152,13 @@ async function openOrUpdatePreview(doc, context) {
     return;
   }
 
+  let inputPath = doc.uri.fsPath;
+  if (isVirtualDoc) {
+    const name = 'wb-preview-' + crypto.createHash('sha1').update(doc.uri.toString()).digest('hex') + ext;
+    inputPath = path.join(os.tmpdir(), name);
+    await vscode.workspace.fs.writeFile(vscode.Uri.file(inputPath), Buffer.from(docText, 'utf8'));
+  }
+
   const configDir = await resolveConfigDir(doc.uri, context);
   if (!configDir) {
     vscode.window.showErrorMessage(
@@ -1101,7 +1168,7 @@ async function openOrUpdatePreview(doc, context) {
   }
 
   const key = doc.uri.toString();
-  const docDir = path.dirname(doc.uri.fsPath);
+  const docDir = isVirtualDoc ? path.dirname(inputPath) : path.dirname(doc.uri.fsPath);
   const repoRoot = path.dirname(configDir);
   const localResourceRoots = [
     vscode.Uri.file(configDir),
@@ -1121,17 +1188,18 @@ async function openOrUpdatePreview(doc, context) {
         localResourceRoots,
       }
     );
+    const contentHash = crypto.createHash('sha256').update(docText).digest('hex');
     entry = {
       panel,
       docUri: doc.uri,
       buildSeq: 0,
       ignoreEditorScrollUntil: 0,
-      scrollTimer: null,
+      contentHash,
+      scrollBridgeDisabled: false,
     };
     activePanels.set(key, entry);
 
     panel.onDidDispose(() => {
-      if (entry.scrollTimer) clearTimeout(entry.scrollTimer);
       activePanels.delete(key);
     });
 
@@ -1148,19 +1216,21 @@ async function openOrUpdatePreview(doc, context) {
         vscode.window.showInformationMessage(`Saved ${path.basename(targetUri.fsPath)}`);
       } else if (msg.type === 'wb:refresh') {
         const latestDoc = await vscode.workspace.openTextDocument(entry.docUri);
-        if (latestDoc.isDirty) {
-          await latestDoc.save();
-        }
+        if (!(await saveIfRealFile(latestDoc))) return;
+        const latestText = latestDoc.getText();
+        entry.contentHash = crypto.createHash('sha256').update(latestText).digest('hex');
+        entry.scrollBridgeDisabled = false;
         await openOrUpdatePreview(latestDoc, context);
       } else if (msg.type === 'wb:previewScrolled') {
         const cfg = vscode.workspace.getConfiguration('whiteboardHtml');
         if (cfg.get('scrollSync') === false) return;
+        if (entry.scrollBridgeDisabled) return;
+        if (Date.now() < entry.ignoreEditorScrollUntil) return;
         const targetLine = Math.max(0, Number(msg.line) || 0);
         const editors = vscode.window.visibleTextEditors || [];
         const editor = editors.find((ed) => ed.document && ed.document.uri.toString() === key);
         if (!editor) return;
         const clamped = Math.min(Math.max(0, editor.document.lineCount - 1), targetLine);
-        entry.ignoreEditorScrollUntil = Date.now() + 260;
         const pos = new vscode.Position(clamped, 0);
         editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.AtTop);
       }
@@ -1177,7 +1247,7 @@ async function openOrUpdatePreview(doc, context) {
   const cfg = vscode.workspace.getConfiguration('whiteboardHtml');
   try {
     const { html, sourceMap } = await buildWhiteboardHtml({
-      inputPath: doc.uri.fsPath,
+      inputPath,
       configDir,
       pandocPath: cfg.get('pandocPath') || 'pandoc',
       texluaPath: cfg.get('texluaPath') || 'texlua',
@@ -1221,9 +1291,7 @@ function activate(context) {
         vscode.window.showWarningMessage('Open a whiteboard_html Markdown/text document first.');
         return;
       }
-      if (editor.document.isDirty) {
-        await editor.document.save();
-      }
+      if (!(await saveIfRealFile(editor.document))) return;
       await openOrUpdatePreview(editor.document, context);
     })
   );
@@ -1245,7 +1313,7 @@ function activate(context) {
       }
       if (!targetEntry) {
         if (activeEd) {
-          if (activeEd.document.isDirty) await activeEd.document.save();
+          if (!(await saveIfRealFile(activeEd.document))) return;
           await openOrUpdatePreview(activeEd.document, context);
         } else {
           vscode.window.showWarningMessage('No active Whiteboard HTML preview to refresh.');
@@ -1253,10 +1321,45 @@ function activate(context) {
         return;
       }
       const doc = await vscode.workspace.openTextDocument(targetEntry.docUri);
-      if (doc.isDirty) {
-        await doc.save();
-      }
+      if (!(await saveIfRealFile(doc))) return;
       await openOrUpdatePreview(doc, context);
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('whiteboardHtml.jumpToContent', async () => {
+      const activeEd = vscode.window.activeTextEditor;
+      let targetEntry = activeEd ? activePanels.get(activeEd.document.uri.toString()) : null;
+      if (!targetEntry) {
+        for (const entry of activePanels.values()) {
+          if (entry.panel.active) {
+            targetEntry = entry;
+            break;
+          }
+        }
+      }
+      if (!targetEntry && activePanels.size === 1) {
+        targetEntry = activePanels.values().next().value;
+      }
+      if (!targetEntry) {
+        vscode.window.showWarningMessage('No active Whiteboard HTML preview to jump to.');
+        return;
+      }
+      if (targetEntry.scrollBridgeDisabled) {
+        vscode.window.showInformationMessage('Preview is stale — click Refresh Preview first.');
+        return;
+      }
+      const editor = (vscode.window.visibleTextEditors || [])
+        .find((ed) => ed.document && ed.document.uri.toString() === targetEntry.docUri.toString());
+      if (!editor || !editor.visibleRanges || !editor.visibleRanges.length) return;
+      const topLine = Math.max(0, editor.visibleRanges[0].start.line);
+      targetEntry.ignoreEditorScrollUntil = Date.now() + 500;
+      targetEntry.panel.webview.postMessage({
+        type: 'wb:scrollTo',
+        topLine,
+        totalLines: editor.document.lineCount || 1,
+        force: true,
+      });
     })
   );
 
@@ -1297,43 +1400,41 @@ function activate(context) {
     })
   );
 
-  context.subscriptions.push(
-    vscode.workspace.onDidSaveTextDocument(async (doc) => {
-      const key = doc.uri.toString();
-      if (!activePanels.has(key)) return;
-      if (!hasWhiteboardHtmlLayout(doc.getText())) return;
-      await openOrUpdatePreview(doc, context);
-    })
-  );
-
-  if (typeof vscode.window.onDidChangeTextEditorVisibleRanges === 'function') {
+  const cfg = vscode.workspace.getConfiguration('whiteboardHtml');
+  if (cfg.get('autoRefreshOnSave') === true) {
     context.subscriptions.push(
-      vscode.window.onDidChangeTextEditorVisibleRanges((event) => {
-        if (!event || !event.textEditor || !event.visibleRanges || !event.visibleRanges.length) return;
-        const doc = event.textEditor.document;
+      vscode.workspace.onDidSaveTextDocument(async (doc) => {
         const key = doc.uri.toString();
-        const entry = activePanels.get(key);
-        if (!entry) return;
-        const cfg = vscode.workspace.getConfiguration('whiteboardHtml');
-        if (cfg.get('scrollSync') === false) return;
-        if (Date.now() < entry.ignoreEditorScrollUntil) return;
-
-        const topLine = event.visibleRanges[0].start.line;
-        const totalLines = doc.lineCount || 1;
-        if (entry.scrollTimer) clearTimeout(entry.scrollTimer);
-        entry.scrollTimer = setTimeout(() => {
-          entry.scrollTimer = null;
-          if (!activePanels.has(key)) return;
-          if (Date.now() < entry.ignoreEditorScrollUntil) return;
-          entry.panel.webview.postMessage({
-            type: 'wb:scrollTo',
-            topLine,
-            totalLines,
-          });
-        }, 40);
+        if (!activePanels.has(key)) return;
+        if (!hasWhiteboardHtmlLayout(doc.getText())) return;
+        await openOrUpdatePreview(doc, context);
       })
     );
   }
+
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeTextDocument(async (event) => {
+      const doc = event.document;
+      const key = doc.uri.toString();
+      const entry = activePanels.get(key);
+      if (!entry || entry.scrollBridgeDisabled) return;
+      const isVirtualDoc = doc.isUntitled || doc.uri.scheme !== 'file';
+      const ext = isVirtualDoc
+        ? (doc.languageId === 'markdown' ? '.md' : '.txt')
+        : path.extname(doc.fileName || '').toLowerCase();
+      if (!SUPPORTED_EXTENSIONS.has(ext)) return;
+      const text = doc.getText();
+      if (!hasWhiteboardHtmlLayout(text)) return;
+      const currentHash = crypto.createHash('sha256').update(text).digest('hex');
+      if (currentHash === entry.contentHash) return;
+      entry.scrollBridgeDisabled = true;
+      entry.contentHash = currentHash;
+      entry.panel.webview.postMessage({
+        type: 'wb:scrollBridgeDisabled',
+        message: 'Original MD file edited — scroll bridge disabled.',
+      });
+    })
+  );
 }
 
 function deactivate() {

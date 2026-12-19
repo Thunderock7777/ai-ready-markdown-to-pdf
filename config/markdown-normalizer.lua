@@ -157,8 +157,7 @@ REGISTRY.DIV_ENVS = word_set("proof abstract quote tcolorbox marginbox")
 for name in pairs(REGISTRY.THEOREMS) do REGISTRY.DIV_ENVS[name] = true end
 
 -- Commands that are moved to the LaTeX preamble when found in the BODY.
--- Disallowed under strict fence isolation: stray body commands must not be hoisted.
-REGISTRY.BODY_HOIST = word_set("")
+REGISTRY.BODY_HOIST = word_set("newtheorem")
 
 -- Commands of a pasted full document's preamble that are discarded (the template owns them).
 REGISTRY.PREAMBLE_DROP = word_set([[
@@ -349,7 +348,7 @@ local function extract_yaml_fences(text)
     if open_fence then
       if fence_mark(line, open_fence) then
         open_fence = nil
-        while #yaml_buf > 0 and yaml_buf[1]:match("^%s*%-%-%-%s*$") do
+        while #yaml_buf > 0 and (yaml_buf[1]:match("^%s*$") or yaml_buf[1]:match("^%s*%-%-%-%s*$")) do
           table.remove(yaml_buf, 1)
         end
         while #yaml_buf > 0 and yaml_buf[#yaml_buf]:match("^%s*%-%-%-%s*$") do
@@ -363,6 +362,10 @@ local function extract_yaml_fences(text)
           end
         end
         yaml_buf = {}
+        if #out > 0 and out[#out]:match("%S") then
+          out[#out + 1] = ""
+          line_map[#out] = orig_idx
+        end
       else
         yaml_buf[#yaml_buf + 1] = line
       end
@@ -965,7 +968,8 @@ local function hoist(block, in_preamble)
     end
     for _, package in ipairs(commands) do State.hoisted[#State.hoisted+1] = package end
     return true
-  elseif cmd == "newtheorem" then
+elseif cmd == "newtheorem" then
+    block = block:gsub("\\newtheorem\\%*", "\\newtheorem*")
     local nm = block:match("\\newtheorem%*?%s*{([^}]*)}")
     if nm then nm = nm:match("^%s*(.-)%s*$") end
     if nm and REGISTRY.THEOREMS[nm] then return true end
@@ -1495,6 +1499,43 @@ local function space_fences(text)
   return table.concat(out, "\n")
 end
 
+local function quote_unquoted_attr_values(rest)
+  local parts, i, n = {}, 1, #rest
+  while i <= n do
+    i = rest:match("^%s*()", i)
+    if i > n then break end
+    local k, val_pos = rest:match("^([%a_][%w_%-]*)=()", i)
+    if k then
+      local q = rest:sub(val_pos, val_pos)
+      if q == '"' or q == "'" then
+        local j = val_pos + 1
+        while j <= n do
+          local c = rest:sub(j, j)
+          if c == "\\" then j = j + 2
+          elseif c == q then j = j + 1; break
+          else j = j + 1 end
+        end
+        parts[#parts + 1] = rest:sub(i, j - 1)
+        i = j
+      else
+        local next_k = rest:find("%s+[%a_][%w_%-]*=", val_pos)
+        local val_end = next_k and (next_k - 1) or n
+        local val = rest:sub(val_pos, val_end):match("^(.-)%s*$")
+        if val:find("%s") then
+          val = '"' .. val:gsub('"', '\\"') .. '"'
+        end
+        parts[#parts + 1] = k .. "=" .. val
+        i = next_k or (n + 1)
+      end
+    else
+      local tok, after = rest:match("^(%S+)()", i)
+      parts[#parts + 1] = tok
+      i = after
+    end
+  end
+  return table.concat(parts, " ")
+end
+
 local function normalize_fence_attributes(text)
   local out, fence = {}, nil
   for line in each_line(text) do
@@ -1503,7 +1544,7 @@ local function normalize_fence_attributes(text)
       if mark then
         local run, lang, rest = line:match("^(%s*[`~]+)%s*([%a_][%w_%+%-]*)%s+([^{%s].*)$")
         if run and lang and rest then
-          line = run .. "{." .. lang .. " " .. rest .. "}"
+          line = run .. "{." .. lang .. " " .. quote_unquoted_attr_values(rest) .. "}"
         end
         fence = mark
       end
@@ -1817,10 +1858,97 @@ local function pass_box_fences(text, line_map)
   return table.concat(out, "\n")
 end
 
+-- Unfenced Markdown content indented 4+ spaces (or a tab) is parsed by Pandoc
+-- as an indented code block. Only fenced blocks are code in this workflow, so
+-- strip whole indentation levels from such lines before the real parse.
+-- Fenced code, box fences, and list continuations keep their indentation.
+local function protect_unfenced_indent(text)
+  local function is_list_line(s)
+    return s:match("^%s*[%*%-%+]%s+") ~= nil
+        or s:match("^%s*%d+[%.%]%)]%s+") ~= nil
+        or s:match("^%s*%([%a%d]+%)%s+") ~= nil
+        or s:match("^%s*[%a][%.)]%s+") ~= nil
+  end
+  local out, fence, box_depth, in_list, run_offset = {}, nil, 0, false, nil
+  for line in each_line(text) do
+    local mark = fence_mark(line, fence)
+    if mark then
+      run_offset = nil
+      fence = fence_next(fence, mark)
+      if not fence then in_list = false end
+      out[#out + 1] = line
+    elseif fence then
+      out[#out + 1] = line
+    elseif line:match("^%s*:::+%s*%b{}") then
+      run_offset = nil
+      box_depth = box_depth + 1
+      in_list = false
+      out[#out + 1] = line
+    elseif line:match("^%s*:::+%s*$") then
+      run_offset = nil
+      if box_depth > 0 then box_depth = box_depth - 1 end
+      in_list = false
+      out[#out + 1] = line
+    elseif box_depth > 0 then
+      out[#out + 1] = line
+    else
+      local cur = line:gsub("^\t+", function(t) return string.rep("    ", #t) end)
+      local leading = cur:match("^( +)")
+      if leading and #leading >= 4 then
+        if run_offset then
+          local keep = #leading - run_offset
+          if keep < 0 then keep = 0 end
+          out[#out + 1] = string.rep(" ", keep) .. cur:sub(#leading + 1)
+        elseif in_list then
+          out[#out + 1] = line
+        else
+          run_offset = #leading
+          local body = cur:sub(#leading + 1)
+          in_list = is_list_line(body)
+          out[#out + 1] = body
+        end
+      else
+        run_offset = nil
+        if is_list_line(cur) then in_list = true
+        elseif not cur:match("^%s*$") then in_list = false end
+        out[#out + 1] = line
+      end
+    end
+  end
+  return table.concat(out, "\n")
+end
+
+-- A fence delimiter is valid at any indentation in this workflow, but Pandoc
+-- reads 4+ leading spaces as an indented code block. Strip leading whitespace
+-- from fence lines only, before the box pass and the real parse; fence bodies
+-- and every other line are left untouched.
+local function unindent_fence_lines(text)
+  local out, fence, div_depth = {}, nil, 0
+  for line in each_line(text) do
+    local mark = fence_mark(line, fence)
+    if mark then
+      fence = fence_next(fence, mark)
+      out[#out + 1] = line:gsub("^%s+", "")
+    elseif fence then
+      out[#out + 1] = line
+    elseif line:match("^%s*:::+%s*%b{}") then
+      div_depth = div_depth + 1
+      out[#out + 1] = line:gsub("^%s+", "")
+    elseif line:match("^%s*:::+%s*$") then
+      if div_depth > 0 then div_depth = div_depth - 1 end
+      out[#out + 1] = line:gsub("^%s+", "")
+    else
+      out[#out + 1] = line
+    end
+  end
+  return table.concat(out, "\n")
+end
+
 local function clean(text)
   text = text:gsub("^" .. U(0xFEFF), ""):gsub("\r\n?", "\n")
   local file_meta, line_map
   text, file_meta, line_map = extract_yaml_fences(text)
+  text = unindent_fence_lines(text)
   text = pass_box_fences(text, line_map)
   text = space_fences(text)
   text = normalize_fence_attributes(text)
@@ -1847,6 +1975,7 @@ local function clean(text)
     local masked, restore = mask_literals(text)
     text = restore(pass.apply(masked))
   end
+  text = protect_unfenced_indent(text)
   return text, file_meta
 end
 
@@ -2254,12 +2383,11 @@ local function str_fix(el)
       end
       local label_arg = rest:match("^\\label(%b{})")
       local is_nbsp = rest:match("^\\nobreakspace{}") or rest:match("^\\nobreakspace%f[%A]")
-      local pb_cmd, pb_brace = rest:match("^\\(newpage)(%b{})")
-            or rest:match("^\\(clearpage)(%b{})")
-            or rest:match("^\\(pagebreak)(%b{})")
-            or rest:match("^\\(bigskip)(%b{})")
-            or rest:match("^\\(medskip)(%b{})")
-            or rest:match("^\\(smallskip)(%b{})")
+      local pb_cmd, pb_brace = rest:match("^\\(%a+)(%b{})")
+      if pb_cmd and not ({ newpage = true, clearpage = true, pagebreak = true,
+                           bigskip = true, medskip = true, smallskip = true })[pb_cmd] then
+        pb_cmd, pb_brace = nil, nil
+      end
       if not pb_cmd then
         pb_cmd = rest:match("^\\(newpage)%f[%A]")
               or rest:match("^\\(clearpage)%f[%A]")
@@ -2567,13 +2695,26 @@ end
 -- ----------------------------------------------------------------------
 -- §6.5  Tables and environment Divs
 -- ----------------------------------------------------------------------
+-- Math that must not be wrapped in a bold font command.
 -- \textbf{\(\begin{cases}..\end{cases}\)} crashes LaTeX INSIDE TABLE CELLS with
 -- "Forbidden control sequence ... \check@nocorr@" (matrices, aligned, cases ... all do).
--- Only in table cells, and only for such math: remove formatting wrappers from
--- the math itself while retaining them on adjacent text. Captions and paragraphs are untouched.
+-- \mathbf{} over accented symbols (\bar, \vec, \tilde, ...) crashes XeTeX with
+-- "Internal error: bad native font flag in map_char_to_glyph" (xdvipdfmx).
+-- Formatting wrappers are dropped from such math while adjacent text stays bold.
+local UNBOLDABLE_MATH = word_set([[
+  bar vec hat tilde dot ddot dddot acute grave check breve overline underline widehat widetilde
+]])
 local function bad_math(t)
-  return t:find("\\begin%s*{") ~= nil or t:find("\\\\") ~= nil
-      or t:find("^&") ~= nil or t:find("[^\\]&") ~= nil     -- alignment &, not \&
+  if t:find("\\begin%s*{") ~= nil or t:find("\\\\") ~= nil
+     or t:find("^&") ~= nil or t:find("[^\\]&") ~= nil then     -- alignment &, not \&
+    return true
+  end
+  for cmd in t:gmatch("\\([%a]+)") do
+    if UNBOLDABLE_MATH[cmd] then
+      return true
+    end
+  end
+  return false
 end
 
 local function inline_with_content(inline, content)

@@ -353,6 +353,31 @@ process_block_sequence = function(blocks, depth)
   return out
 end
 
+-- Convert text-mode LaTeX commands inside \text{...} within math to Unicode
+-- using Pandoc's own LaTeX reader. MathJax cannot render textcomp commands
+-- (\AA, \ae, \copyright, ...), but Pandoc's LaTeX reader maps them to glyphs.
+-- This is generic: no per-command table. A group is replaced only when its
+-- payload contains a backslash command and stringifies to a backslash-free
+-- string, so \text{...} with nested math/formatting is left untouched.
+function Math(el)
+  local text = el.text
+  if not text or not text:find("\\text%s*{", 1, false) then return nil end
+  local changed = false
+  local out = text:gsub("\\text%s*{(.-)}", function(inner)
+    if not inner:find("\\", 1, true) then return "\\text{" .. inner .. "}" end
+    local ok, doc = pcall(pandoc.read, inner, "latex")
+    if not ok then return "\\text{" .. inner .. "}" end
+    local uni = pandoc.utils.stringify(doc)
+    if not uni or uni == "" or uni:find("\\", 1, true) then
+      return "\\text{" .. inner .. "}"
+    end
+    changed = true
+    return "\\text{" .. uni .. "}"
+  end)
+  if not changed then return nil end
+  return pandoc.Math(el.mathtype, out)
+end
+
 function Pandoc(doc)
   load_tex_metadata()
   annot_box_counter = 0

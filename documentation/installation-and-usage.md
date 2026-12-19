@@ -4,8 +4,9 @@ INSTALLATION AND QUICK START
 What this tool does
 -------------------
 This Windows tool turns one or more Markdown (.md/.markdown) or plain-text
-(.txt) files into a PDF. It uses Pandoc to parse the document, two Lua filters
-to clean and process it, and XeLaTeX to create the PDF.
+(.txt) files into a PDF. For the PDF path it uses Pandoc with two Pandoc Lua
+filters (markdown-normalizer.lua then code-fence-runner.lua) and XeLaTeX to
+create the PDF; additional Lua scripts handle error recovery and the HTML branches.
 
 Keep this folder structure together:
 
@@ -147,6 +148,19 @@ add this YAML boolean to the input's metadata block:
 
 Omit the option or set it to true to keep the rule. Quoted values are not
 booleans; invalid values produce a warning and keep the rule.
+
+Header line & page number
+-------------------------
+The default A4 template no longer prints a page number in the right header,
+and the header rule is zero-width by default. The left header text is set via
+the `header-left` YAML option and is **optional** (no default text).
+
+    ```yaml
+    header-left: "My Notes"
+    ```
+
+Omit `header-left` to leave the left header empty. To restore the page number
+or header rule, add them via `header-includes` in the YAML metadata.
 
 Compile `documentation\compiled-fence-test.md` to check fenced YAML metadata and title-rule options.
 
@@ -330,15 +344,18 @@ Writing `[ ] First task` without the leading `-` is just paragraph text, not a
 list.
 
 Colorful frames and nested callout boxes:
-Use ```` ```color ```` code fences, Markdown fenced divs (`::: {.box title="..."} ... :::`),
-or native LaTeX `\begin{tcolorbox}[...] ... \end{tcolorbox}`. If no color is specified, the pipeline
-automatically assigns a random color and guarantees nested child boxes never share their parent's color:
+Use ```` ```marginbox ````, ```` ```tcolorbox ```` or ```` ```vbox ```` code fences,
+Markdown fenced divs (`::: {.box title="..."} ... :::`), or native LaTeX
+`\begin{tcolorbox}[...] ... \end{tcolorbox}`. The historical ```` ```color ```` fence and
+`pass_color_fences` no longer exist in the current pipeline. If no color is specified, the
+pipeline assigns a generated color (`genboxT<id>D<depth>`) and guarantees nested child
+boxes never share their parent's color:
 
-    ```color title="Outer Dynamic Box"
+    ```marginbox title="Outer Dynamic Box"
     Energy-momentum relation: $E^2 = (pc)^2 + (m_0 c^2)^2$.
 
-    ```color title="Inner Child Box"
-    Child box automatically receives a DIFFERENT random color!
+    ```marginbox title="Inner Child Box"
+    Child box automatically receives a DIFFERENT color!
     ```
     ```
 
@@ -468,12 +485,26 @@ side-by-side preview of `page-layout: whiteboard_html` documents (`.md`,
 `.markdown`, `.txt`).
 
 - Open `vscode-extension/` in VS Code and press `F5` to launch an Extension
-  Development Host, or package a `.vsix` with `npx @vscode/vsce package` and
-  install it with `code --install-extension`.
+  Development Host, or run the portable installer:
+  ```cmd
+  vscode-extension\install-vscode-extension.bat
+  ```
+  (installs directly to `%USERPROFILE%\.vscode\extensions` without `vsce`/`npm`).
 - Click the **Open Preview to the Side** icon in the editor title bar (or run
   `Whiteboard HTML: Open Preview to the Side`) to open the side-by-side Webview.
-- Press `Ctrl+S` to re-render the preview automatically; non-`whiteboard_html`
-  documents are skipped with a warning.
+- **Preview updates are manual by default** — the preview only re-renders when you click
+  **Whiteboard HTML: Refresh Preview** or re-open the preview. To enable auto-refresh
+  on save, set `"whiteboardHtml.autoRefreshOnSave": true` in VS Code settings.
+- **Untitled/unsaved documents are supported** — the extension writes the in-memory
+  text to a temp file and builds the preview from it; the editor tab never closes.
+- **Scroll sync disables on edit** — when you edit the source Markdown, a yellow
+  banner appears at the bottom of the preview and scroll synchronization pauses.
+  Click **Refresh Preview** to re-enable it.
+- **Jump to Content** — the `→` icon in the editor title bar jumps the preview to
+  the current editor line; if that line is inside a marginbox, the box popup opens
+  at that position (nested chains expand outer-to-inner, a different open box is
+  closed first, and the page scrolls to the box so it stays in view after closing).
+  Editor-to-preview auto-scroll is disabled; preview-to-editor sync remains active.
 - The extension uses the config filters to build HTML; check the preview
   implementation before assuming PDF-only runner behavior applies here.
 

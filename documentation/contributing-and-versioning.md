@@ -312,8 +312,8 @@ Change ledger
   2026-11-10 | List-continuation and indented math/environment literal unmasking in mask_literals | source +23 / -0 | 344 / 500
   2026-11-16 | Local file link normalization (file URI stripping, %20 decoding, and run: OS launch emission) | source +24 / -0 | 368 / 500
   2026-11-24 | Breakable colorful nested boxes (tcolorbox) and callout div support | source +64 / -11 | 443 / 500
-  2026-11-24 | ```color code fence syntax, true-random color selection, and parent-child color divergence | source +94 / -0 | 537 / 500
-  2026-11-24 | Versioned colorful boxes, ```color fences, and dynamic color divergence as 1.3.8 (PATCH)
+  2026-11-24 | Historical colored box syntax and color divergence (superseded: current source has no ```color fence / pass_color_fences; use marginbox/tcolorbox/vbox and assign_box_colors) | source +94 / -0 | 537 / 500
+  2026-11-24 | Versioned colorful boxes and dynamic color divergence as 1.3.8 (PATCH; historical color-fence syntax later removed)
 
 Version 1.3.8 cycle
   Starting count: 0 / 500
@@ -503,11 +503,65 @@ Version 1.8.9.1 cycle
   Starting count: 0 / 500
 
 Change ledger
-After a version increment, add a new cycle header with the new version and
-reset count. Retain prior entries so the progression remains reviewable.
-Documentation-only or regression-fixture-only changes add a ledger entry with
-`source +0 / -0` if they are otherwise being recorded; they do not consume the
-500-line budget.
+2026-11-30 | Prevent VS Code preview hangs by closing child stdin and wiring a 60s timeout fallback in execFileAsync, pass MD2PDF_CACHE alongside MD2PDF_CACHE_ROOT so cached figures resolve inside localResourceRoots, set MD2PDF_CONFIRM_EXEC=0 for non-interactive preview execution, and URI-decode local image paths in transformHtmlForWebview | source +18 / -5 | 23 / 500 (versioned as 1.8.9.2 PATCH)
+
+Version 1.8.9.2 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-11-30 | Fix A4 braced page-break `str_fix` crash, unquoted multi-word HTML fence attributes, `img` fallback with valid PNG, raw custom `newtheorem` collection, and whiteboard_html `<br>` table-cell text loss; sync shipped docs to current source | source +124 / -13 | 137 / 500 (versioned as 1.8.9.3 PATCH)
+
+Version 1.8.9.3 cycle
+  Starting count: 0 / 500
+
+Change ledger
+
+Version 1.8.9.4 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-12-02 | MathJax v3 injects its right-click context menu and info popups directly into <body> with a default z-index of 200–201, causing them to render behind .wb-box-modal-backdrop (z-index: 8800). Override .CtxtMenu_MenuFrame (10050) and .CtxtMenu_ContextMenu / .CtxtMenu_Menu / .CtxtMenu_Info (10051) in config/latex.css so equation menus and popups appear above all whiteboard overlays and toolbars. | source +10 / -0 | 10 / 500 (versioned as 1.8.9.4 PATCH)
+
+Version 1.8.9.5 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-12-02 | Fixed setup.bat for compulsory python installation, fixed .gitignore | source +0 / -0 | 10 / 500 (versioned as 1.8.9.5 PATCH)
+
+Version 1.8.9.6 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-12-03 | Fix A4 braced page-break `str_fix` crash (BUG 1), unquoted multi-word HTML fence attributes (BUG 2), `latex`/`latex_unv` `\global\def`/`\protected\def` prefix crash and `\xdef` gap (BUG 3), `img` fallback with valid PNG (BUG 4), raw custom `newtheorem` collection (BUG 6); add YAML fence space protection parity in `extract_yaml_fences`; make `header-left` optional with zero-width header rule and no page number in `custom.tex` | source +28 / -3 | 31 / 500 (versioned as 1.8.9.6 PATCH)
+
+Version 1.8.9.7 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-12-18 | Accept fence delimiters (```, ~~~) at any indentation; de-indent unfenced content indented 4+ spaces; protect list continuations and fenced code | source +88 / -1 | 89 / 500 (versioned as 1.8.9.8 PATCH)
+
+Version 1.8.9.8 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-12-18 | VS Code extension: portable README paths; untitled/unsaved document preview via temp file (no tab close); autoRefreshOnSave setting (default false); scroll bridge disables on edit with bottom banner; Refresh Preview re-enables scroll sync | source +25 / -16 | 41 / 500 (versioned as 1.8.9.9 PATCH)
+
+Version 1.8.9.9 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-12-19 | VS Code extension Jump-to-Content command (editor->preview, opens marginbox modal chain, keeps collapsed box in view after close); editor-to-preview auto-scroll disabled while preview-to-editor retained; both actions moved from injected webview buttons to the VS Code editor title bar | source +107 / -58 | 165 / 500 (versioned as 1.8.10 MINOR)
+
+Version 1.8.10 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-12-19 | General LaTeX text-symbol rendering in whiteboard_html: Math filter converts `\text{...}` payloads via Pandoc's own LaTeX reader to Unicode, so textcomp commands (\AA, \ae, \copyright, \S, …) render as glyphs instead of literal command names in MathJax; no hardcoded command table | source +25 / -0 | 25 / 500 (versioned as 1.8.10.1 PATCH)
+
+Version 1.8.10.1 cycle
+  Starting count: 0 / 500
+
+Change ledger
 
 7. Release readiness
 -------------------

@@ -1135,6 +1135,16 @@ mjx-container svg {
   height: revert !important;
 }
 
+.CtxtMenu_MenuFrame {
+  z-index: 10050 !important;
+}
+
+.CtxtMenu_ContextMenu,
+.CtxtMenu_Menu,
+.CtxtMenu_Info {
+  z-index: 10051 !important;
+}
+
 /* 2. Automatic System Dark Mode via prefers-color-scheme */
 @media (prefers-color-scheme: dark) {
   :root {

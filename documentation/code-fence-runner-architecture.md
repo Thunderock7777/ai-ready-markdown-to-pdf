@@ -139,6 +139,15 @@ LaTeX fence policy
     Supported occurrences and definitions of title, author, date, maketitle,
     and tableofcontents are stripped from LaTeX fence content.
 
+  Template-protected command stripping (Bug 3 fix):
+    The function `strip_template_protected_commands` now consumes leading TeX
+    prefix commands (`\global`, `\protected`, `\long`, `\outer`) before
+    stripping core definition commands (`\def`, `\gdef`, `\edef`, `\xdef`, `\let`).
+    Previously, an orphaned prefix (e.g., `\global\def\maketitle{...}`) would
+    crash XeLaTeX. The function `has_scaffolding_redefinition` now also matches
+    `\xdef` via the updated regex `\\[gedx]?def`, closing a gap where `\xdef`
+    silently bypassed the scaffolding detector for `latex`/`latex_unv` blocks.
+
 Cache root and naming
   MD2PDF_CACHE selects the cache directory. If unset, the runner uses TEMP,
   TMPDIR, or "." plus md2pdf_cache. CACHE_SCHEMA is rf4; CACHE_LIMIT is 200;
@@ -158,7 +167,7 @@ Other file-scope variables
   COMPILER_FINGERPRINTS memo table indexed by spec.id .. ":" .. exe string.
   PY_TEMPLATE        Python wrapper source used by the Python specification.
   Template scan state  package and declaration names found in active custom.tex.
-  ERR_LINES          maximum traceback tail retained in a rendered error.
+  ERR_LINES          maximum traceback tail retained in a rendered error (currently 30).
   OUTPUT_LABEL       label printed above captured stdout; empty disables it.
 These are initialized once when Pandoc loads the filter. Per-document data,
 such as the collected LaTeX preamble, is local to Pandoc(doc); cache records
@@ -353,7 +362,7 @@ Function reference: utilities and cache
     omitted-line count only if output was actually truncated.
   last_lines(text, count) -> text
     Retains the last count lines of a traceback and prefixes an omission
-    message when earlier lines were removed. The renderer passes ERR_LINES.
+    message `... (%d earlier lines omitted)` when earlier lines were removed. The renderer passes ERR_LINES (30).
   purge(name)
     Removes files whose names belong to the exact cache key.
   touch_cache(name)

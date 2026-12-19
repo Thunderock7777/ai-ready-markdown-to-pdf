@@ -988,7 +988,8 @@ body { padding-top: 12px !important; }
       chain.unshift(cur);
       cur = boxes[cur] ? boxes[cur].parentIdx : -1;
     }
-    if (active) closeModal();
+    var inlineMode = !!(document.body && document.body.classList && document.body.classList.contains('wb-boxes-inline'));
+    if (!inlineMode && active) closeModal();
     var outerDet = document.querySelector('details[data-wb-box-idx="' + chain[0] + '"]');
     if (outerDet && outerDet.getBoundingClientRect) {
       var bar = document.getElementById('floatingToolbar');
@@ -999,10 +1000,15 @@ body { padding-top: 12px !important; }
     }
     for (var k = 0; k < chain.length; k += 1) {
       var d = document.querySelector('details[data-wb-box-idx="' + chain[k] + '"]');
-      var s = d && d.querySelector ? d.querySelector(':scope > summary') : null;
-      if (s) s.click();
+      if (inlineMode) {
+        if (d) d.open = true;
+      } else {
+        var s = d && d.querySelector ? d.querySelector(':scope > summary') : null;
+        if (s) s.click();
+      }
     }
-    setTimeout(function() { scrollToEditorLine(line, totalLines, true); }, 40);
+    if (inlineMode) scrollToEditorLine(line, totalLines, true);
+    else setTimeout(function() { scrollToEditorLine(line, totalLines, true); }, 40);
   }
 
   window.addEventListener('message', function(event) {

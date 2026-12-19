@@ -550,6 +550,12 @@ Version 1.8.9.9 cycle
   Starting count: 0 / 500
 
 Change ledger
+  2026-12-19 | VS Code extension Jump-to-Content command (editor->preview, opens marginbox modal chain, keeps collapsed box in view after close); editor-to-preview auto-scroll disabled while preview-to-editor retained; both actions moved from injected webview buttons to the VS Code editor title bar | source +107 / -58 | 165 / 500 (versioned as 1.8.10 MINOR)
+
+Version 1.8.10 cycle
+  Starting count: 0 / 500
+
+Change ledger
 
 7. Release readiness
 -------------------

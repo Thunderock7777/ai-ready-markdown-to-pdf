@@ -500,6 +500,11 @@ side-by-side preview of `page-layout: whiteboard_html` documents (`.md`,
 - **Scroll sync disables on edit** — when you edit the source Markdown, a yellow
   banner appears at the bottom of the preview and scroll synchronization pauses.
   Click **Refresh Preview** to re-enable it.
+- **Jump to Content** — the `→` icon in the editor title bar jumps the preview to
+  the current editor line; if that line is inside a marginbox, the box popup opens
+  at that position (nested chains expand outer-to-inner, a different open box is
+  closed first, and the page scrolls to the box so it stays in view after closing).
+  Editor-to-preview auto-scroll is disabled; preview-to-editor sync remains active.
 - The extension uses the config filters to build HTML; check the preview
   implementation before assuming PDF-only runner behavior applies here.
 

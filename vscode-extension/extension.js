@@ -965,20 +965,36 @@ body { padding-top: 12px !important; }
         target = i;
       }
     }
-    if (target >= 0) {
-      var det = document.querySelector('details[data-wb-box-idx="' + target + '"]');
-      var sum = det && det.querySelector ? det.querySelector(':scope > summary') : null;
-      if (sum) {
-        if (document.querySelector('#wbBoxModalBackdrop.is-open')) {
-          setTimeout(function() { scrollToEditorLine(line, totalLines, true); }, 30);
-        } else {
-          sum.click();
-          setTimeout(function() { scrollToEditorLine(line, totalLines, true); }, 40);
-        }
-        return;
-      }
+    var active = getActiveModalBox();
+    var modalEl = document.getElementById('wbBoxModal');
+    var activeDet = modalEl && modalEl.__wbActiveDet;
+    var activeIdx = activeDet ? Number(activeDet.getAttribute('data-wb-box-idx')) : -1;
+    function closeModal() {
+      var closeBtn = document.getElementById('btnBoxModalClose');
+      if (closeBtn) closeBtn.click();
     }
-    scrollToEditorLine(line, totalLines, true);
+    if (target < 0) {
+      if (active) { closeModal(); setTimeout(function() { scrollToEditorLine(line, totalLines, true); }, 40); }
+      else scrollToEditorLine(line, totalLines, true);
+      return;
+    }
+    if (activeIdx === target) {
+      scrollToEditorLine(line, totalLines, true);
+      return;
+    }
+    var chain = [];
+    var cur = target;
+    while (cur >= 0 && chain.length < 64) {
+      chain.unshift(cur);
+      cur = boxes[cur] ? boxes[cur].parentIdx : -1;
+    }
+    if (active) closeModal();
+    for (var k = 0; k < chain.length; k += 1) {
+      var d = document.querySelector('details[data-wb-box-idx="' + chain[k] + '"]');
+      var s = d && d.querySelector ? d.querySelector(':scope > summary') : null;
+      if (s) s.click();
+    }
+    setTimeout(function() { scrollToEditorLine(line, totalLines, true); }, 40);
   }
 
   window.addEventListener('message', function(event) {

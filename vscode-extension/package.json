@@ -23,6 +23,7 @@
   "activationEvents": [
     "onCommand:whiteboardHtml.openPreviewToSide",
     "onCommand:whiteboardHtml.refreshPreview",
+    "onCommand:whiteboardHtml.jumpToContent",
     "onCommand:whiteboardHtml.updateConfigFromRepo",
     "onCommand:whiteboardHtml.runSetup"
   ],
@@ -38,6 +39,11 @@
         "command": "whiteboardHtml.refreshPreview",
         "title": "Whiteboard HTML: Refresh Preview",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "whiteboardHtml.jumpToContent",
+        "title": "Whiteboard HTML: Jump to Content",
+        "icon": "$(arrow-right)"
       },
       {
         "command": "whiteboardHtml.updateConfigFromRepo",
@@ -57,6 +63,11 @@
         },
         {
           "command": "whiteboardHtml.refreshPreview",
+          "when": "activeWebviewPanelId == 'whiteboardHtmlPreview'",
+          "group": "navigation"
+        },
+        {
+          "command": "whiteboardHtml.jumpToContent",
           "when": "activeWebviewPanelId == 'whiteboardHtmlPreview'",
           "group": "navigation"
         }

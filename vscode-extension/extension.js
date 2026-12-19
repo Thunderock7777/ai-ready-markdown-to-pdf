@@ -1008,36 +1008,6 @@ body { padding-top: 12px !important; }
 
   window.addEventListener('scroll', emitPreviewScroll, { passive: true });
 
-  function injectRefreshButton() {
-    if (document.getElementById('wbVsCodeRefreshBtn') || !document.body) return;
-    var btn = document.createElement('button');
-    btn.id = 'wbVsCodeRefreshBtn';
-    btn.type = 'button';
-    btn.title = 'Refresh Whiteboard HTML Preview';
-    btn.textContent = '↻';
-    btn.style.cssText = 'position:fixed;top:10px;right:14px;z-index:20000;cursor:pointer;padding:5px 11px;border-radius:999px;border:1px solid rgba(128,128,128,0.45);background:rgba(30,30,36,0.82);color:#f4f4f5;font-size:12px;font-weight:600;backdrop-filter:blur(6px);box-shadow:0 2px 8px rgba(0,0,0,0.2);';
-    btn.addEventListener('click', function() {
-      btn.disabled = true;
-      btn.textContent = '↻';
-      if (api) api.postMessage({ type: 'wb:refresh' });
-    });
-    document.body.appendChild(btn);
-  }
-
-  function injectGoToSourceButton() {
-    if (document.getElementById('wbVsCodeGoToSourceBtn') || !document.body) return;
-    var btn = document.createElement('button');
-    btn.id = 'wbVsCodeGoToSourceBtn';
-    btn.type = 'button';
-    btn.title = 'Jump to the current position in the Markdown/text file';
-    btn.textContent = '→';
-    btn.style.cssText = 'position:fixed;top:10px;left:14px;z-index:20000;cursor:pointer;padding:5px 11px;border-radius:999px;border:1px solid rgba(128,128,128,0.45);background:rgba(30,30,36,0.82);color:#f4f4f5;font-size:12px;font-weight:600;backdrop-filter:blur(6px);box-shadow:0 2px 8px rgba(0,0,0,0.2);';
-    btn.addEventListener('click', function() {
-      if (api) api.postMessage({ type: 'wb:revealSource' });
-    });
-    document.body.appendChild(btn);
-  }
-
   function initMermaidDiagrams() {
     if (!window.mermaid) return;
     var isDark = document.body && (document.body.classList.contains('vscode-dark') || document.body.classList.contains('vscode-high-contrast'));
@@ -1053,8 +1023,6 @@ body { padding-top: 12px !important; }
     tagBoxIndices();
     syncVsCodeTheme();
     initMermaidDiagrams();
-    injectRefreshButton();
-    injectGoToSourceButton();
     if (typeof MutationObserver === 'function' && document.body) {
       new MutationObserver(syncVsCodeTheme).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     }
@@ -1251,22 +1219,6 @@ async function openOrUpdatePreview(doc, context) {
         const clamped = Math.min(Math.max(0, editor.document.lineCount - 1), targetLine);
         const pos = new vscode.Position(clamped, 0);
         editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.AtTop);
-      } else if (msg.type === 'wb:revealSource') {
-        if (entry.scrollBridgeDisabled) {
-          vscode.window.showInformationMessage('Preview is stale — click Refresh Preview first.');
-          return;
-        }
-        const editor = (vscode.window.visibleTextEditors || [])
-          .find((ed) => ed.document && ed.document.uri.toString() === key);
-        if (!editor || !editor.visibleRanges || !editor.visibleRanges.length) return;
-        const topLine = Math.max(0, editor.visibleRanges[0].start.line);
-        entry.ignoreEditorScrollUntil = Date.now() + 500;
-        entry.panel.webview.postMessage({
-          type: 'wb:scrollTo',
-          topLine,
-          totalLines: editor.document.lineCount || 1,
-          force: true,
-        });
       }
     });
   } else if (!entry.panel.visible) {
@@ -1357,6 +1309,43 @@ function activate(context) {
       const doc = await vscode.workspace.openTextDocument(targetEntry.docUri);
       if (!(await saveIfRealFile(doc))) return;
       await openOrUpdatePreview(doc, context);
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('whiteboardHtml.jumpToContent', async () => {
+      const activeEd = vscode.window.activeTextEditor;
+      let targetEntry = activeEd ? activePanels.get(activeEd.document.uri.toString()) : null;
+      if (!targetEntry) {
+        for (const entry of activePanels.values()) {
+          if (entry.panel.active) {
+            targetEntry = entry;
+            break;
+          }
+        }
+      }
+      if (!targetEntry && activePanels.size === 1) {
+        targetEntry = activePanels.values().next().value;
+      }
+      if (!targetEntry) {
+        vscode.window.showWarningMessage('No active Whiteboard HTML preview to jump to.');
+        return;
+      }
+      if (targetEntry.scrollBridgeDisabled) {
+        vscode.window.showInformationMessage('Preview is stale — click Refresh Preview first.');
+        return;
+      }
+      const editor = (vscode.window.visibleTextEditors || [])
+        .find((ed) => ed.document && ed.document.uri.toString() === targetEntry.docUri.toString());
+      if (!editor || !editor.visibleRanges || !editor.visibleRanges.length) return;
+      const topLine = Math.max(0, editor.visibleRanges[0].start.line);
+      targetEntry.ignoreEditorScrollUntil = Date.now() + 500;
+      targetEntry.panel.webview.postMessage({
+        type: 'wb:scrollTo',
+        topLine,
+        totalLines: editor.document.lineCount || 1,
+        force: true,
+      });
     })
   );
 

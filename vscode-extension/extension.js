@@ -1120,7 +1120,7 @@ function renderStatusHtml(title, message) {
 </html>`;
 }
 
-/** @type {Map<string, { panel: vscode.WebviewPanel, docUri: vscode.Uri, buildSeq: number, ignoreEditorScrollUntil: number, scrollTimer: NodeJS.Timeout | null }>} */
+/** @type {Map<string, { panel: vscode.WebviewPanel, docUri: vscode.Uri, buildSeq: number, ignoreEditorScrollUntil: number }>} */
 const activePanels = new Map();
 
 /**
@@ -1212,14 +1212,12 @@ async function openOrUpdatePreview(doc, context) {
       docUri: doc.uri,
       buildSeq: 0,
       ignoreEditorScrollUntil: 0,
-      scrollTimer: null,
       contentHash,
       scrollBridgeDisabled: false,
     };
     activePanels.set(key, entry);
 
     panel.onDidDispose(() => {
-      if (entry.scrollTimer) clearTimeout(entry.scrollTimer);
       activePanels.delete(key);
     });
 
@@ -1406,37 +1404,6 @@ function activate(context) {
         if (!activePanels.has(key)) return;
         if (!hasWhiteboardHtmlLayout(doc.getText())) return;
         await openOrUpdatePreview(doc, context);
-      })
-    );
-  }
-
-  if (typeof vscode.window.onDidChangeTextEditorVisibleRanges === 'function') {
-    context.subscriptions.push(
-      vscode.window.onDidChangeTextEditorVisibleRanges((event) => {
-        if (!event || !event.textEditor || !event.visibleRanges || !event.visibleRanges.length) return;
-        const doc = event.textEditor.document;
-        const key = doc.uri.toString();
-        const entry = activePanels.get(key);
-        if (!entry) return;
-        const cfg = vscode.workspace.getConfiguration('whiteboardHtml');
-        if (cfg.get('scrollSync') === false) return;
-        if (entry.scrollBridgeDisabled) return;
-        if (Date.now() < entry.ignoreEditorScrollUntil) return;
-
-        const topLine = event.visibleRanges[0].start.line;
-        const totalLines = doc.lineCount || 1;
-        if (entry.scrollTimer) clearTimeout(entry.scrollTimer);
-        entry.scrollTimer = setTimeout(() => {
-          entry.scrollTimer = null;
-          if (!activePanels.has(key)) return;
-          if (Date.now() < entry.ignoreEditorScrollUntil) return;
-          if (entry.scrollBridgeDisabled) return;
-          entry.panel.webview.postMessage({
-            type: 'wb:scrollTo',
-            topLine,
-            totalLines,
-          });
-        }, 40);
       })
     );
   }

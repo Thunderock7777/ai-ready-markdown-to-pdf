@@ -989,6 +989,14 @@ body { padding-top: 12px !important; }
       cur = boxes[cur] ? boxes[cur].parentIdx : -1;
     }
     if (active) closeModal();
+    var outerDet = document.querySelector('details[data-wb-box-idx="' + chain[0] + '"]');
+    if (outerDet && outerDet.getBoundingClientRect) {
+      var bar = document.getElementById('floatingToolbar');
+      var barH = bar ? (bar.offsetHeight || 0) : 0;
+      var oy = Math.max(0, (window.scrollY || window.pageYOffset || 0) + outerDet.getBoundingClientRect().top - barH - 16);
+      window.scrollTo({ top: oy, behavior: 'instant' });
+      ignoreScrollUntil = Date.now() + 260;
+    }
     for (var k = 0; k < chain.length; k += 1) {
       var d = document.querySelector('details[data-wb-box-idx="' + chain[k] + '"]');
       var s = d && d.querySelector ? d.querySelector(':scope > summary') : null;

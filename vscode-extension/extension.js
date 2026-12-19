@@ -1014,11 +1014,11 @@ body { padding-top: 12px !important; }
     btn.id = 'wbVsCodeRefreshBtn';
     btn.type = 'button';
     btn.title = 'Refresh Whiteboard HTML Preview';
-    btn.textContent = '↻ Refresh';
+    btn.textContent = '↻';
     btn.style.cssText = 'position:fixed;top:10px;right:14px;z-index:20000;cursor:pointer;padding:5px 11px;border-radius:999px;border:1px solid rgba(128,128,128,0.45);background:rgba(30,30,36,0.82);color:#f4f4f5;font-size:12px;font-weight:600;backdrop-filter:blur(6px);box-shadow:0 2px 8px rgba(0,0,0,0.2);';
     btn.addEventListener('click', function() {
       btn.disabled = true;
-      btn.textContent = '↻ Refreshing…';
+      btn.textContent = '↻';
       if (api) api.postMessage({ type: 'wb:refresh' });
     });
     document.body.appendChild(btn);
@@ -1030,8 +1030,8 @@ body { padding-top: 12px !important; }
     btn.id = 'wbVsCodeGoToSourceBtn';
     btn.type = 'button';
     btn.title = 'Jump to the current position in the Markdown/text file';
-    btn.textContent = '⌖ Jump to Content';
-    btn.style.cssText = 'position:fixed;top:10px;right:168px;z-index:20000;cursor:pointer;padding:5px 11px;border-radius:999px;border:1px solid rgba(128,128,128,0.45);background:rgba(30,30,36,0.82);color:#f4f4f5;font-size:12px;font-weight:600;backdrop-filter:blur(6px);box-shadow:0 2px 8px rgba(0,0,0,0.2);';
+    btn.textContent = '→';
+    btn.style.cssText = 'position:fixed;top:10px;left:14px;z-index:20000;cursor:pointer;padding:5px 11px;border-radius:999px;border:1px solid rgba(128,128,128,0.45);background:rgba(30,30,36,0.82);color:#f4f4f5;font-size:12px;font-weight:600;backdrop-filter:blur(6px);box-shadow:0 2px 8px rgba(0,0,0,0.2);';
     btn.addEventListener('click', function() {
       if (api) api.postMessage({ type: 'wb:revealSource' });
     });

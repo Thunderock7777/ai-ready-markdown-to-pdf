@@ -562,6 +562,12 @@ Version 1.8.10.1 cycle
   Starting count: 0 / 500
 
 Change ledger
+  2026-12-22 | VS Code preview: title-bar Refresh Preview now resets the scroll-bridge state (scrollBridgeDisabled=false + contentHash) so the preview-to-editor scroll bridge works again after an edit + refresh | source +2 / -0 | 2 / 500 (versioned as 1.8.10.2 PATCH)
+
+Version 1.8.10.2 cycle
+  Starting count: 0 / 500
+
+Change ledger
 
 7. Release readiness
 -------------------

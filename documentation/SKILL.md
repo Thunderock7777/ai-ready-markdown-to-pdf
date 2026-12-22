@@ -4,7 +4,7 @@
 
 ## 0. MASTER CONFIGURATION & GLOBAL OVERRIDE LAYER (SUPREME PRECEDENCE)
 
-> **PRECEDENCE LAW:** The rules in **Section 0** and **Section 1** of this `SKILL.md` hold **absolute global precedence** over every individual mode section below (`MODE 1`–`MODE 6`). All six original rule files are preserved verbatim below with zero truncation; wherever any verbatim rule contains a hardcoded exam name, platform name, older fence header, full-file-only audit default, or legacy audit/YAML instruction, **Section 0 overrides it automatically**.
+> **PRECEDENCE LAW:** The rules in **Section 0** and **Section 1** of this `SKILL.md` hold **absolute global precedence** over every individual mode section below (`MODE 1`–`MODE 7`). All six original rule files (`MODE 1`–`MODE 6`) are preserved verbatim below with zero truncation; wherever any verbatim rule contains a hardcoded exam name, platform name, older fence header, full-file-only audit default, or legacy audit/YAML instruction, **Section 0 overrides it automatically**.
 
 ### 0.1 Exam-Independent Configuration Parameters
 
@@ -14,7 +14,7 @@ Set these parameters when invoking any mode (replace defaults with your target e
 EXAM_NAME       = [Set Exam / Course Name, e.g., "GATE 2027 Physics", "CSIR-NET", "University End-Sem"]
 SUBJECT_SECTION = [Section Number & Name, e.g., "Section 3: Quantum Mechanics"]
 PYQ_YEAR_RANGE  = [Start Year–End Year, e.g., "2012–2026" (for PYQ modes only)]
-ACTIVE_MODE     = [MODE 1A | MODE 1B | MODE 2 | MODE 3 | MODE 4 | MODE 5 | MODE 6]
+ACTIVE_MODE     = [MODE 1A | MODE 1B | MODE 2 | MODE 3 | MODE 4 | MODE 5 | MODE 6 | MODE 7]
 SCOPE           = [FULL | Part XX–YY | Sub-Topic NN.X–NN.Y | GATE YYYY–YYYY | RESUME FROM: ...]
 ```
 
@@ -27,7 +27,7 @@ SCOPE           = [FULL | Part XX–YY | Sub-Topic NN.X–NN.Y | GATE YYYY–YYY
 3. **Strict `.md` / `.txt` File-Only Prohibition:**
    * Generating any file format other than **`.md`** or **`.txt`** (e.g., `.pdf`, `.docx`, `.html`, `.py` standalone files, `.tex` standalone files) is **strictly prohibited**.
 4. **Strict Zero-Chat Generation Lock:**
-   * Generating **any** notes, refined drafts, diagram-injected files, flattened files, extracted PYQs, or solved PYQ files inside **Chat** is **strictly prohibited**. Every deliverable must be generated strictly as a standalone **`.md`** or **`.txt`** file.
+   * Generating **any** notes, refined drafts, diagram-injected files, flattened files, extracted PYQs, solved PYQ files, or restructured files inside **Chat** is **strictly prohibited**. Every deliverable must be generated strictly as a standalone **`.md`** or **`.txt`** file.
    * **Sole Permitted Chat Exception:** **`MODE 1B` (Direct Doubt Solving from `generation_rule.md`)** is the **only** mode permitted to output directly in Chat.
 
 ### 0.3 Workflow Metadata Fence Ignore Lock (CRITICAL)
@@ -38,36 +38,41 @@ SCOPE           = [FULL | Part XX–YY | Sub-Topic NN.X–NN.Y | GATE YYYY–YYY
     * **NEVER** generate new ```` ```yaml ```` or ```` ```latex_unv ```` blocks if they are not already present in the input file.
     * Simply preserve any existing ```` ```yaml ```` and ```` ```latex_unv ```` blocks verbatim in their exact original position.
 
-### 0.4 Global Python Fence Standardization Lock
+### 0.4 Global Python & LaTeX Fence Standardization Lock
 
 * **Enforce `python show=false trusted=true` Across ALL Modes:**
-  * Every Python/Matplotlib code fence in every mode (`MODE 3`, `MODE 4`, `MODE 5`, `MODE 6`) MUST open strictly with `python show=false trusted=true` (this explicitly overrides `flatten_rule.md`'s legacy `python show=false` reference).
+  * Every Python/Matplotlib code fence in every mode (`MODE 3`, `MODE 4`, `MODE 5`, `MODE 6`, `MODE 7`) MUST open strictly with `python show=false trusted=true` (this explicitly overrides `flatten_rule.md`'s legacy `python show=false` reference), remain standalone (`numpy`, `matplotlib`, `scipy` only), monochrome-safe, and free of `plt.show()` / `plt.savefig(...)`.
+* **Legacy Fence Auto-Migration (Exempt from Freeze/Non-Regression Locks):**
+  * Whenever any input `.md` file contains legacy ```` ```python ```` or ```` ```python show=false ```` fences, automatically upgrade **every** occurrence across the entire file to ```` ```python show=false trusted=true ```` in **ALL modes** (including `MODE 2`, `MODE 6`, and `MODE 7`). This header upgrade is explicitly exempted from Text-Freeze and Non-Regression locks.
+* **Enforce LaTeX Package Allowlist Across ALL Modes:**
+  * Every `latex` conceptual diagram block uses **only** `tikz` (core libraries: `arrows.meta`, `positioning`, `calc`, `patterns`, `decorations.pathmorphing`, `decorations.markings`, `shapes.geometric`, `angles`, `quotes`) and `circuitikz`. **Banned:** `pgfplots`, `tikz-feynman`, `pstricks`, `pst-optexp`.
 
 ### 0.5 Automatic Audit-Report Garbage Collector (GC) Protocol
 
 Run this garbage collector **automatically** on every execution:
 
-1. **Non-PYQ Modes (`MODE 1A: Generation`, `MODE 2: Refinement`, `MODE 3: Diagram`, `MODE 4: Flatten`):**
+1. **Non-PYQ Modes (`MODE 1A: Generation`, `MODE 2: Refinement`, `MODE 3: Diagram`, `MODE 4: Flatten`, `MODE 7: Restructure`):**
    * **Automatically delete/strip ALL audit reports** (including `## AUDIT LOG`, `## DIAGRAM AUDIT LOG`, `## FLATTENING & COMPRESSION AUDIT LOG`, and any leftover audit changelogs from earlier passes) from the generated `.md` file.
    * Output **ONLY** the clean, publication-ready Markdown document (Part 1) with zero audit clutter attached.
 2. **PYQ Modes (`MODE 5: PYQ Extraction`, `MODE 6: PYQ Solution & Gap-Fill`) — Exempted with 4-Backtick Summarised Audit Block:**
    * **Never** delete PYQ audit reports.
+
    * Place a **concise, summarised version** of the PYQ audit report at the very end of the generated `.md` file wrapped directly inside a **4-backtick Markdown fence block** (using four backticks ````` ````markdown ````` to open and ````` ```` ````` to close):
 
-```markdown
-## PYQ AUDIT SUMMARY — PASS [N] | PHASE [P] | SCOPE: [Scope]
-- **Status / Checkpoint:** [COMPLETE or RESUME FROM ...]
-- **Counts:** [Extracted/Solved | Clean | Clean w/ Visual | Corrupted Skipped]
-- **Corrupted / Flagged IDs:** [Compact list or "None"]
-- **Missing Topics / Visuals / Fixes:** [Compact 1–2 line summary or "None"]
-- **LaTeX Placement Status:** [COMPILED & VERIFIED / STATIC AUDIT — VERIFY LOCALLY / None]
-```
+     ```markdown
+     ## PYQ AUDIT SUMMARY — PASS [N] | PHASE [P] | SCOPE: [Scope]
+     - **Status / Checkpoint:** [COMPLETE or RESUME FROM ...]
+     - **Counts:** [Extracted/Solved | Clean | Clean w/ Visual | Corrupted Skipped]
+     - **Corrupted / Flagged IDs:** [Compact list or "None"]
+     - **Missing Topics / Visuals / Fixes:** [Compact 1–2 line summary or "None"]
+     - **LaTeX Placement Status:** [COMPILED & VERIFIED / STATIC AUDIT — VERIFY LOCALLY / None]
+     ```
 
-* **In-Place Edit Rule:** If a PYQ audit report already exists in the input `.md` file, **edit and update that existing 4-backtick summarised block in place** (and garbage-collect any duplicate or older un-fenced audit logs) so only one current, clean 4-backtick PYQ audit summary exists at the end of the file.
+   * **In-Place Edit Rule:** If a PYQ audit report already exists in the input `.md` file, **edit and update that existing 4-backtick summarised block in place** (and garbage-collect any duplicate or older un-fenced audit logs) so only one current, clean 4-backtick PYQ audit summary exists at the end of the file.
 
 ### 0.6 Table Column Cap & A4 Overflow Lock
 
-* **Maximum 4 Columns:** Every generated, refined, or flattened Markdown pipe table MUST have **at most 4 columns** (prefer **2–3 columns** when cells hold long equations or text) so tables fit cleanly within A4 PDF margins without clipping or overflow.
+* **Maximum 4 Columns:** Every generated, refined, flattened, or restructured Markdown pipe table MUST have **at most 4 columns** (prefer **2–3 columns** when cells hold long equations or text) so tables fit cleanly within A4 PDF margins without clipping or overflow.
 * **Handling 5+ Columns:** Never cram 5 or more columns into a single wide table—either transpose rows and columns, split the data into two focused tables, or use structured bullet points.
 * **Cell & Row Hygiene:** Keep cell text concise, use inline `$...$` only (never display `$$...$$` inside table cells), and enforce exact matching column counts across header, separator, and data rows.
 * **Fixed Recap Table:** Keep the `Quick Recap Table` strictly at its 4-column schema (`Sub-Topic | Core Equation / Principle | Key Condition or Limit | Main Trap to Avoid`).
@@ -75,7 +80,7 @@ Run this garbage collector **automatically** on every execution:
 
 ### 0.7 Phased Execution, Phased Auditing & Clean Continuation Protocol (ALL MODES)
 
-Deliberate phased generation and **deliberate phased auditing** are explicitly allowed across **all modes (`MODE 1A`, `MODE 2`, `MODE 3`, `MODE 4`, `MODE 5`, `MODE 6`)**, overriding any full-file-only default when a slice is requested:
+Deliberate phased generation and **deliberate phased auditing** are explicitly allowed across **all modes (`MODE 1A`, `MODE 2`, `MODE 3`, `MODE 4`, `MODE 5`, `MODE 6`, `MODE 7`)**, overriding any full-file-only default when a slice is requested:
 
 1. **Manual Phased Slicing (`SCOPE`):**
    * You may invoke any mode on a targeted slice (e.g., `SCOPE: Part 01–03`, `SCOPE: Sub-Topic 02.1–02.3`, or `SCOPE: GATE 2012–2016`).
@@ -92,6 +97,93 @@ Deliberate phased generation and **deliberate phased auditing** are explicitly a
      3. **Do NOT re-output** sub-topics or PYQs already completed in earlier phases.
      4. **Final Phase Closure:** On the final phase of a Part, generate the `## Part [NN] Quick Recap Table` covering **all** sub-topics of that Part (both earlier phases and the final phase) plus the closing `Next Question`.
 
+### 0.8 No Source-Limitation Prose Lock (Except PYQs)
+
+* **Non-PYQ Modes (`MODE 1A`, `MODE 2`, `MODE 3`, `MODE 4`, `MODE 7`):**
+  * **Strictly prohibited:** Never write prefaces, introductory notes, callouts, footnotes, or multi-sentence paragraphs explaining source limitations, source selection, excluded/unselected PDFs, missing textbook chapters, or corpus coverage gaps (e.g., *"Note: Based on the selected sources..."*, *"Separate PDFs X and Y are excluded..."*, *"The uploaded notes do not discuss..."*).
+  * If a syllabus point is absent from the uploaded references, use at most the bare inline marker `[Not covered in uploaded sources]` followed immediately by the minimal physics/math explanation—never add a surrounding paragraph explaining why or what the sources lack.
+  * Strip any existing source-limitation or source-selection paragraphs if encountered during `MODE 2`, `MODE 3`, `MODE 4`, or `MODE 7`.
+* **PYQ Modes Exemption (`MODE 5`, `MODE 6`):**
+  * Exempted strictly for reporting missing exam years, unrenderable figures, or corrupted/truncated source questions—confined to their designated integrity flags and the summarised 4-backtick PYQ audit block at the end of the file.
+
+### 0.9 Exclusive `[PYQ_FILENAME].md` Scope Lock (`MODE 6` Only)
+
+* **Strict Single-File Question Boundary:** In `MODE 6`, solve, explain, preserve visuals for, and act **exclusively** on valid (`CLEAN` / `CLEAN_WITH_VISUAL`) questions physically present inside `[PYQ_FILENAME].md` (within the requested `SCOPE`).
+* **Zero External or Invented Questions:** NEVER pull additional past-year questions from memory, NEVER invent practice/model questions, and NEVER solve worked examples, exercises, or problems found in uploaded textbooks, lecture notes, or reference PDFs.
+* **Strict Action Boundary:** Trigger missing-topic auto-generation, `Syllabus Keywords Covered` updates, `Logical Bridge` adjustments, and `Quick Recap Table` additions **ONLY** when strictly required by a valid question inside `[PYQ_FILENAME].md`. Perform no other edits, additions, or unrequested expansions to `[NOTES_FILENAME].md`.
+
+### 0.10 LaTeX Diagram Caption Lock
+
+* **Mandatory Italic Caption Beneath Every `latex` Fence:** Across all modes that generate, preserve, or audit conceptual diagrams (`MODE 3`, `MODE 4`, `MODE 5`, `MODE 6`, `MODE 7`), every ```` ```latex ```` diagram block MUST be followed immediately beneath its closing ```` ``` ```` fence by a concise, single-line Markdown italic caption:
+
+  ```latex
+  % Required: \usepackage[american]{circuitikz}
+  \begin{circuitikz}[scale=0.9, transform shape]
+    % ... diagram code ...
+  \end{circuitikz}
+  ```
+
+  *Inverting operational amplifier configuration with input resistor $R_1$ and feedback resistor $R_f$.*
+
+* **Formatting Rules:**
+
+  * Place the caption as a single plain-italic Markdown line (`*...*`) right beneath the closing fence (with a blank line between the closing ```` ``` ```` and the italic line for clean Pandoc/Markdown parsing).
+  * Keep captions to **1 concise sentence/phrase** describing the physical setup, circuit topology, geometry, or transition shown. Use inline `$...$` math where needed; never use display `$$...$$`.
+  * **No Hardcoded Figure Numbers:** Do NOT prefix with manual numbers like `Figure 1:` or `Fig. 3.2:` (so merging, reordering, or slicing chunks never breaks numbering).
+  * **No Duplication Inside TikZ:** Do NOT use `\begin{figure}`, `\caption{...}`, or a duplicate bottom title node inside the `latex` fence—keep the caption strictly in Markdown beneath the fence.
+
+* **PYQ Spoiler-Free Rule (`MODE 5` & `MODE 6`):**
+
+  * For **question-embedded** `latex` diagrams (including `(A)`–`(D)` schematic options), either reproduce the exam paper's exact caption verbatim or write a strictly **neutral, spoiler-free** italic label (e.g., *Circuit diagram given in the question.* or *Option (A) logic gate schematic.*)—never reveal or hint at the answer in the caption.
+
+* **Preservation & Pairing Lock:** During `MODE 4` (marginbox unwrapping), `MODE 7` (restructuring), and Pass 2+ audits (`MODE 3`, `MODE 5`, `MODE 6`), keep every `latex` block paired with its italic caption line right beneath it, and add a clean caption to any existing `latex` diagram that lacks one.
+### 0.11 Mermaid Flowchart Lock (Parity with `latex` Diagram Rules)
+
+* **Strict Flowchart Engine Routing & Active Modes (`MODE 1A`, `MODE 2`, `MODE 3`, `MODE 4`, `MODE 5`, `MODE 6`, `MODE 7`):**
+  * Use a `mermaid` fence exclusively for **all flowcharts, decision trees, algorithmic workflows, and step-by-step process diagrams** across **all document-generating and auditing modes**, including **`MODE 1A` (Generation)**, **`MODE 2` (Refinement)**, and **`MODE 3` (Diagram)** as well as **`MODE 4`, `MODE 5`, `MODE 6`, and `MODE 7`**.
+  * **Direct Generation Override for `MODE 1A` & `MODE 2`:** Unlike quantitative Python graphs and LaTeX schematics (which stay as `[VISUAL_SLOT: ...]` placeholders until `MODE 3`), write flowcharts directly as ```` ```mermaid ```` blocks during **`MODE 1A`**, audit/tighten/add missing flowcharts during **`MODE 2`**, and audit/repair/re-route or replace any remaining flowchart `[VISUAL_SLOT: ...]` during **`MODE 3`**.
+  * Never draw flowcharts in `latex` (`tikz`) or Matplotlib.
+  * Never use `mermaid` for quantitative graphs (route to `python show=false trusted=true`) or physical/circuit/optical/lattice/vector schematics (route to `latex`).
+* **Exact Fence Header & Blockquote-Free Lock:**
+  * Every Mermaid block MUST open with three backticks followed strictly by `mermaid` and close with three backticks.
+  * Output pure, standalone, embeddable Mermaid code directly (e.g., `flowchart TD`)—no HTML wrappers, Markdown headers, or extra boilerplate inside the fence.
+  * **NEVER** nest a `mermaid` fence inside a blockquote (`>`); always keep it at top-level Markdown indentation.
+* **Clean, Print-Safe A4 Vector Rendering & Syntax Validity:**
+  * **Monochrome & High-Contrast:** Keep styling black-and-white print-safe (black/dark-gray strokes, white or light-gray fills, distinct node shapes `[...]`, `{...}`, `([...])`, and solid `-->` vs. dashed `-.->` arrows; avoid neon or low-contrast colors).
+  * **A4 Width Safety:** Prefer top-down orientation (`flowchart TD`) so wide chains do not clip A4 PDF margins; use `flowchart LR` only for short, compact chains (3–4 nodes).
+  * **Valid Syntax:** Use clean alphanumeric/underscore node IDs (no spaces), wrap node text in double quotes `"..."` whenever it contains parentheses, brackets, colons, math, or special characters, balance all brackets/braces/quotes, and close every `subgraph` with `end`.
+* **Mandatory Render & Placement Verification (CRITICAL):**
+  * **When a live Mermaid renderer is available:** Render every generated `mermaid` block, inspect it visually, and verify zero clipped labels, overlapping edges, or cramped branches—adjusting orientation, label wrapping, or subgraph layout until clean.
+  * **When no live renderer is available (e.g., standard NotebookLM Studio):** Do **NOT** pretend to have rendered or visually inspected it. Perform a strict **static syntax, quoting, width-orientation, and edge-crossing audit** before outputting, and log its honest status (`STATIC PLACEMENT AUDIT ONLY — VERIFY LOCALLY`) wherever verification is tracked (e.g., PYQ audit summary).
+* **Mandatory Italic Caption Beneath Every `mermaid` Fence (Exact Parity with `0.10`):**
+  * Follow every closing `mermaid` fence (after one blank line) with a concise, single-line plain-italic Markdown caption (`*...*`), using no hardcoded figure numbers (`Figure 1:`) and no duplicate title inside the diagram:
+
+  ```mermaid
+  flowchart TD
+    A["Input State"] --> B{"Condition Met?"}
+    B -- "Yes" --> C["Apply Exact Method"]
+    B -- "No" --> D["Apply Approximation"]
+  ```
+
+  *Decision workflow for selecting an exact versus approximate solution method.*
+
+* **PYQ Spoiler-Free & Preservation Lock (`MODE 2`, `MODE 3`, `MODE 4`, `MODE 5`, `MODE 6`, `MODE 7`):**
+  * For question-embedded flowcharts in `MODE 5` and `MODE 6`, reproduce only what appears in the original exam paper (zero solution hints in nodes or captions) and keep the caption strictly neutral.
+  * During `MODE 2`, `MODE 3`, `MODE 4` (marginbox unwrapping), `MODE 6`, `MODE 7`, and Pass 2+ audits, preserve every valid `mermaid` block intact alongside its paired italic caption beneath it, and add a clean caption if missing.
+
+### 0.12 Strict Black-and-White Print-Only Visual Lock (Python, LaTeX & Mermaid)
+
+* **Zero-Color Mandate (ALL Visuals, ALL Modes):** Every generated, reconstructed, or audited visual across `python show=false trusted=true`, `latex`, and `mermaid` MUST be **strictly black-and-white / grayscale ONLY** and engineered for crisp **black-and-white printing**. Colored lines, colored fills, colored text, and default color palettes/colormaps are **strictly prohibited**.
+* **Python (`python show=false trusted=true`):**
+  * Use strictly black/grayscale tones (`'black'`, `'#333333'`, `'#666666'`, `'#999999'`, white backgrounds, light-gray `#e5e5e5` fills/shading, or `cmap='gray'`/`'Greys'` if a heatmap is ever required).
+  * Differentiate multiple curves using distinct line styles (`'-'`, `'--'`, `'-.'`, `':'`), line widths, and markers (`'o'`, `'s'`, `'^'`, `'d'`, hollow vs. filled) — never Matplotlib's default color cycle (`C0`, `C1`, blue/orange, etc.).
+* **LaTeX (`latex`):**
+  * Use strictly `black`, `white`, and grayscale shades (`gray`, `black!70`, `black!40`, `black!15`), paired with `thick`, `dashed`, `dotted`, hatching (`patterns`), distinct arrowheads, and filled/hollow nodes. Never use named colors (`red`, `blue`, `green`, etc.).
+* **Mermaid (`mermaid`):**
+  * Force monochrome output explicitly using `%%{init: {'theme': 'neutral'}}%%` (or `theme: 'base'` with black strokes `#000000`, white/light-gray fills `#ffffff`/`#f2f2f2`, and black text `#000000`) so the renderer never falls back to default colored fills.
+  * Distinguish branches and node types using shapes (`[...]`, `{...}`, `([...])`), solid `-->` vs. dashed `-.->` arrows, and bold text — never colored `style`/`classDef` fills.
+* **Print Legibility Standard:** Ensure high contrast (no faint gray text or ultra-thin hairlines that vanish on monochrome laser/inkjet printouts), readable font sizes, and crisp spacing across all three engines.
+
 ---
 
 ## 1. MODE DISPATCH & PREREQUISITES MANIFEST
@@ -107,6 +199,8 @@ Identify the requested mode from the table below and verify that all required in
 | **MODE 4** | **Post-Study Marginbox Flattening & Consolidation** | `flatten_rule.md` | 1\. Uploaded textbooks, lecture notes, reference PDFs, `[SECTION_SYLLABUS].md`, and optional PYQ files.<br>2. Post-study annotated Markdown file (`[ANNOTATED_FILENAME].md`) containing nested ```` ```marginbox ```` blocks (and any inner `python`/`latex` fences) + optional `SCOPE` slice. | Standalone `.md` / `.txt` file (NotebookLM Studio if in NotebookLM). | **GC Active:** Strip all audit logs. |
 | **MODE 5** | **Verbatim PYQ Extraction & Visual Reconstruction** | `pyq-extraction-rule.md` | 1\. Uploaded past exam question papers (`PYQ_YEAR_RANGE`, e.g., 2012–2026) and official answer keys (if available).<br>2. `[SECTION_SYLLABUS].md` (scope filter).<br>3. *(Pass 2+ / Resume)* Previously extracted `pyq_[section].md`, local tracebacks/logs, or `SCOPE` / `RESUME FROM` checkpoint. | Standalone `.md` / `.txt` file (NotebookLM Studio if in NotebookLM). | **Exempt:** Keep/edit summarised PYQ audit at end inside **4-backtick fence**. |
 | **MODE 6** | **PYQ Solving, Visual Handling & Missing-Topic Gap-Fill** | `pyq_rule.md` | 1\. Uploaded textbooks, lecture notes, reference PDFs, and `[SECTION_SYLLABUS].md`.<br>2. Generated section notes file (`[NOTES_FILENAME].md`).<br>3. Extracted Markdown PYQ file (`[PYQ_FILENAME].md`) + optional `SCOPE` slice.<br>4. *(Pass 2+ optional)* Error notes, local Python tracebacks, or LaTeX compile/placement logs. | Standalone `.md` / `.txt` file (NotebookLM Studio if in NotebookLM). | **Exempt:** Keep/edit summarised PYQ audit at end inside **4-backtick fence**. |
+| **MODE 7** | **Arbitrary Markdown Restructuring & Format Standardization** | Built-in (`MODE 7`) | 1\. Any external/legacy Markdown file (`[INPUT_FILENAME].md`) with a different format or structure.<br>2. `EXAM_NAME`, `SUBJECT_SECTION`, and optional `SCOPE` slice.<br>3. *(Optional)* `[SECTION_SYLLABUS].md` and reference PDFs/notes for Tier 1 fact-checking. | Standalone `.md` / `.txt` file (NotebookLM Studio if in NotebookLM). | **GC Active:** Strip all audit logs. |
+
 
 ---
 
@@ -1163,3 +1257,55 @@ Place this compact block at the very end:
 - **Remaining Gaps for Next Pass:** [Any thin derivations, unverified LaTeX diagrams, or remaining PYQs, OR write `CONVERGED — NO FURTHER PASS NEEDED`]
 - **Next Phase Checkpoint:** [`COMPLETE`, or if fallback triggered: `RESUME FROM: Sub-Topic [NN].[M+1] / PYQ [Year/ID]`]
 ```
+
+---
+
+# MODE 7: ARBITRARY MARKDOWN RESTRUCTURING & FORMAT STANDARDIZATION
+
+You are a strict technical editor and structural converter operating under `SKILL.md`. Your job is to take **any external or legacy Markdown file (`[INPUT_FILENAME].md`)**—regardless of its original headings, formatting, math delimiters, or layout (e.g., raw lecture notes, Obsidian/Notion exports, textbook summaries, or older AI drafts)—and **restructure it cleanly into the canonical `SKILL.md` architecture** with zero loss of technical substance. Deliver the entire output strictly as a standalone **`.md` / `.txt` file** (inside **NotebookLM Studio** if in NotebookLM) — **never in Chat**.
+
+Zero greetings. Zero affirmations. Zero filler. Zero audit logs in the output (Section `0.5` GC active).
+
+---
+
+## 1. ZERO-CONTENT-LOSS & SOURCE AUTHORITY LOCK
+
+1. **Preserve 100% of Technical Substance:** Every unique definition, derivation step, equation, physical intuition, validity condition, edge case, comparison table, worked example, and valid visual from `[INPUT_FILENAME].md` MUST be retained in the restructured output. Reorganize and clarify prose, but **never** silently drop math or concepts to shorten the file.
+2. **Source Authority:**
+   * If Tier 1 reference PDFs, lecture notes, or `[SECTION_SYLLABUS].md` are also provided, verify equations, signs, constants, and limits against Tier 1 (Tier 1 overrides any error in `[INPUT_FILENAME].md`).
+   * If `[INPUT_FILENAME].md` is the **sole** input provided, treat it as the exclusive factual source—do **not** invent new topics, extra derivations, or unverified claims not present in `[INPUT_FILENAME].md`.
+
+---
+
+## 2. STRUCTURAL MAPPING PROTOCOL (TO CANONICAL `SKILL.md` FORMAT)
+
+Map the entire content of `[INPUT_FILENAME].md` into the exact `generation_rule.md` schema (parameterized by `EXAM_NAME` and `SUBJECT_SECTION`):
+
+1. **Preserve Workflow Fences Verbatim:** Keep any existing ```` ```yaml ```` and ```` ```latex_unv ```` blocks untouched at the top (Section `0.3`). Strip any non-workflow frontmatter or chat/citation clutter.
+2. **Logical Hierarchy & Numbering:**
+   * Top title: `# [EXAM_NAME] — [SUBJECT_SECTION]`
+   * Major units: `## Part [NN]: [Unit Title]` with `**Syllabus Keywords Covered:**` and `> **Opening Question (From Previous Part):**`
+   * Sub-topics: `### [NN].[M] [Sub-Topic Title]`
+3. **Mandatory Sub-Topic Slot Mapping:** Route every piece of content from `[INPUT_FILENAME].md` into its native slot:
+   * **`**Guiding Question:**`** — 1 crisp question motivating the sub-topic from the preceding concept.
+   * **`**Plain-Language Idea:**`** — 2–4 short, direct sentences capturing the physical intuition.
+   * **`**Core Math, Conditions & Limits:**`** — Complete, unskipped equations, derivations, symbol definitions, compact tables ($\le 4$ columns per Section `0.6`), and `**Validity & Limits:**`.
+   * **Visuals (`python show=false trusted=true` / `latex` / `[VISUAL_SLOT: ...]`):** Place directly beneath `**Core Math, Conditions & Limits:**`.
+   * **`**`\[EXAM_NAME\]` Exam Focus & Traps:**`** — 1–3 sharp bullets on traps, limits, or exam takeaways distilled from the input.
+   * **`**Logical Bridge:**`** — 1-line question linking cleanly to the next sub-topic.
+4. **Worked Examples & End-of-Part Recap:**
+   * If `[INPUT_FILENAME].md` contains worked examples, preserve them cleanly either inside the relevant sub-topic or in a dedicated `## Worked Examples` block directly above the Recap Table.
+   * End every `## Part [NN]` with the fixed 4-column `## Part [NN] Quick Recap Table` (`Sub-Topic | Core Equation / Principle | Key Condition or Limit | Main Trap to Avoid`) and `> **Next Question (Leads to Part [NN+1]):**`.
+
+---
+
+## 3. GLOBAL COMPLIANCE & LINTING CHECKLIST
+
+Before outputting the restructured `.md` file, enforce all Section 0 global locks:
+
+* **Math Delimiters:** Convert all `\\(...\\)` / `\(...\)` to `$...$` (zero inner spaces) and all `\\[...\\]` / `\[...\]` to separate-line `$$...$$` with blank lines above and below. Balance all `{ }`, `\left...\right`, `\begin{...}...\end{...}`, and escape `\%`.
+* **Visual & Fence Normalization:**
+  * Upgrade any legacy ```` ```python ```` or ```` ```python show=false ```` block to ```` ```python show=false trusted=true ```` (zero `plt.show()` / `plt.savefig(...)`).
+  * Enforce the Graph vs. Diagram split (`python show=false trusted=true` for quantitative graphs; `latex` with allowed packages only for conceptual diagrams) and ensure every `latex` block has its single-line Markdown italic caption beneath the closing fence (Section `0.10`).
+  * Keep all code fences at top-level indentation (never nested inside `>` blockquotes).
+* **Tables, Prose & GC:** Enforce max 4 columns on all pipe tables (Section `0.6`), strip any source-limitation prose paragraphs (Section `0.8`), strip any old audit logs (Section `0.5`), and follow Section `0.7` if `SCOPE` slicing or a length-limit pause is triggered.

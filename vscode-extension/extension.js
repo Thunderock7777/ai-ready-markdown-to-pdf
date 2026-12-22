@@ -1322,6 +1322,8 @@ function activate(context) {
       }
       const doc = await vscode.workspace.openTextDocument(targetEntry.docUri);
       if (!(await saveIfRealFile(doc))) return;
+      targetEntry.contentHash = crypto.createHash('sha256').update(doc.getText()).digest('hex');
+      targetEntry.scrollBridgeDisabled = false;
       await openOrUpdatePreview(doc, context);
     })
   );

@@ -1034,6 +1034,7 @@ body { padding-top: 12px !important; }
   }
 
   function onReady() {
+    if (api) api.postMessage({ type: 'wb:previewReady' });
     tagBoxIndices();
     syncVsCodeTheme();
     initMermaidDiagrams();
@@ -1233,6 +1234,10 @@ async function openOrUpdatePreview(doc, context) {
         const clamped = Math.min(Math.max(0, editor.document.lineCount - 1), targetLine);
         const pos = new vscode.Position(clamped, 0);
         editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.AtTop);
+      } else if (msg.type === 'wb:previewReady') {
+        const doc = await vscode.workspace.openTextDocument(entry.docUri);
+        entry.contentHash = crypto.createHash('sha256').update(doc.getText()).digest('hex');
+        entry.scrollBridgeDisabled = false;
       }
     });
   } else if (!entry.panel.visible) {
@@ -1322,8 +1327,6 @@ function activate(context) {
       }
       const doc = await vscode.workspace.openTextDocument(targetEntry.docUri);
       if (!(await saveIfRealFile(doc))) return;
-      targetEntry.contentHash = crypto.createHash('sha256').update(doc.getText()).digest('hex');
-      targetEntry.scrollBridgeDisabled = false;
       await openOrUpdatePreview(doc, context);
     })
   );

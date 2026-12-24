@@ -237,12 +237,16 @@ $endif$
   \IfFontExistsTF{SimSun}{\babelprovide[import]{chinese-simplified}\babelfont[chinese-simplified]{rm}{SimSun}}{%
     \IfFontExistsTF{FandolSong}{\babelprovide[import]{chinese-simplified}\babelfont[chinese-simplified]{rm}{FandolSong}}{}}}
 \setlength{\emergencystretch}{3em}      % fewer overfull lines
+\IfFileExists{setspace.sty}{\usepackage{setspace}\setstretch{1.25}}{\linespread{1.25}\selectfont}
+\setlength{\lineskiplimit}{2pt}
+\setlength{\lineskip}{4pt}
+\setlength{\jot}{6pt}
 % Allow a line break after every escaped underscore, so long `snake_case_names`
 % in inline code wrap inside table cells instead of sticking out of the page.
 \makeatletter
 \DeclareRobustCommand{\_}{\ifmmode\nfss@text{\textunderscore}\else\textunderscore\allowbreak\fi}
 \makeatother
-\providecommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\providecommand{\tightlist}{\setlength{\itemsep}{3pt}\setlength{\parskip}{1pt}}
 
 % Section numbers off by default (like stock pandoc); enable with  -N
 $if(numbersections)$

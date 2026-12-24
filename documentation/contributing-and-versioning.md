@@ -574,6 +574,12 @@ Version 1.8.10.3 cycle
   Starting count: 0 / 500
 
 Change ledger
+  2026-12-24 | Global line, math, and list spacing in `custom.tex`: `\setstretch{1.25}` via `setspace`, `\lineskiplimit{2pt}`, `\lineskip{4pt}`, `\jot{6pt}`, and `\tightlist` with `itemsep=3pt`/`parskip=1pt`; fonts unchanged | source +5 / -1 | 5 / 500 (versioned as 1.8.10.5 PATCH)
+
+Version 1.8.10.5 cycle
+  Starting count: 0 / 500
+
+Change ledger
 
 7. Release readiness
 -------------------

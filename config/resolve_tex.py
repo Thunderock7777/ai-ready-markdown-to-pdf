@@ -13,6 +13,7 @@ from enum import Enum, auto
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -86,15 +87,37 @@ def run_cmd(
     cwd: Path | None = None,
     timeout: int = 120,
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        cmd,
-        cwd=str(cwd) if cwd else None,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-    )
+    try:
+        return subprocess.run(
+            cmd,
+            cwd=str(cwd) if cwd else None,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=1,
+            stdout="",
+            stderr=f"Command timed out after {timeout}s.",
+        )
+    except OSError as exc:
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=1,
+            stdout="",
+            stderr=f"OS error executing command: {exc}",
+        )
+
+
+def format_cmd(cmd: list[str]) -> str:
+    """Render a command list for display, using platform-appropriate quoting."""
+    if os.name == "nt":
+        return subprocess.list2cmdline(cmd)
+    return shlex.join(cmd)
 
 
 def normalize_path(path: Path) -> str:
@@ -131,6 +154,10 @@ def is_broad_system_dir(path: Path) -> bool:
         os.path.normcase("/usr"),
         os.path.normcase("/usr/local"),
         os.path.normcase("/opt"),
+        os.path.normcase("c:\\program files"),
+        os.path.normcase("c:\\program files (x86)"),
+        os.path.normcase("c:\\windows"),
+        os.path.normcase("c:\\"),
     }
 
 
@@ -576,7 +603,7 @@ def detect_environment(engine: str, explicit_manager: Path | None = None) -> TeX
             raise FileNotFoundError(f"Explicit --manager path does not exist: {explicit_manager}")
         explicit_manager = resolved_mgr
 
-    ver = run_cmd([str(engine_path), "--version"], timeout=15)
+    ver = run_cmd([str(raw_engine), "--version"], timeout=15)
     banner = (ver.stdout + "\n" + ver.stderr).strip()
     first_line = banner.splitlines()[0] if banner else ""
 
@@ -671,40 +698,88 @@ def compile_document(
     env: TeXEnvironment,
     tex_file: Path,
     extra_args: list[str],
+    timeout: int = 300,
 ) -> tuple[int, str]:
     """Run the real compiler in the document directory without triggering silent installs."""
     cmd = [
-        str(env.engine_path),
+        str(env.raw_engine_path),
         "-interaction=nonstopmode",
+        "-halt-on-error",
         "-file-line-error",
     ]
     if env.distro == "miktex":
         cmd.append("--disable-installer")
 
+    # Resolve -output-directory and -jobname from extra_args so we find the real .log.
+    output_dir = tex_file.parent
+    jobname = tex_file.stem
+    i = 0
+    while i < len(extra_args):
+        arg = extra_args[i]
+        if arg.startswith("-output-directory="):
+            output_dir = Path(arg.split("=", 1)[1])
+            i += 1
+        elif arg == "-output-directory" and i + 1 < len(extra_args):
+            output_dir = Path(extra_args[i + 1])
+            i += 2
+        elif arg.startswith("-jobname="):
+            jobname = arg.split("=", 1)[1]
+            i += 1
+        elif arg == "-jobname" and i + 1 < len(extra_args):
+            jobname = extra_args[i + 1]
+            i += 2
+        else:
+            i += 1
+
+    log_path = output_dir / f"{jobname}.log"
+
+    # Remove any stale log so we never read a previous run's error output.
+    try:
+        if log_path.is_file():
+            log_path.unlink()
+    except OSError:
+        pass
+
     cmd.extend(extra_args)
     cmd.append(tex_file.name)
 
-    res = run_cmd(cmd, cwd=tex_file.parent, timeout=180)
-    log_path = tex_file.with_suffix(".log")
+    res = run_cmd(cmd, cwd=tex_file.parent, timeout=timeout)
+    log_text = res.stdout + "\n" + res.stderr
     if log_path.is_file():
-        log_text = log_path.read_text(encoding="utf-8", errors="replace")
-    else:
-        log_text = res.stdout + "\n" + res.stderr
+        try:
+            log_text = log_path.read_text(encoding="utf-8", errors="replace") + "\n" + log_text
+        except OSError:
+            pass
     return res.returncode, log_text
 
 
 def unwrap_tex_log(log_text: str) -> str:
-    """Rejoin TeX log lines wrapped at the standard 79-character column boundary."""
+    """Rejoin TeX log lines wrapped at the standard 79-byte column boundary.
+
+    Uses byte length (not character length) so multi-byte UTF-8 lines that wrap
+    early are still rejoined. Never joins lines that begin a new error/message
+    (!, l., *, *, file:line:, etc.) so unrelated banner/rule lines are not
+    glued onto the line below.
+    """
     lines = log_text.splitlines()
     out: list[str] = []
     buf = ""
     for line in lines:
         if buf:
-            buf += line
-            if len(line) < 79:
+            # Stop buffering if this line starts a new TeX message.
+            if re.match(r"^(!?\s*[A-Za-z]|l\.|[*!]\s|[\S]+:\d+:)", line):
                 out.append(buf)
                 buf = ""
-        elif len(line) == 79:
+                buf += line
+                if len(line.encode("utf-8")) < 79:
+                    out.append(buf)
+                    buf = ""
+            else:
+                buf += line
+                if len(line.encode("utf-8")) < 79:
+                    out.append(buf)
+                    buf = ""
+        elif len(line.encode("utf-8")) >= 79:
             buf = line
         else:
             out.append(line)
@@ -723,8 +798,17 @@ def classify_missing_file(filename: str, context: str) -> MissingKind:
     if ext in ASSET_EXTENSIONS or "Package graphics" in context or "Package graphicx" in context:
         return MissingKind.LOCAL_ASSET
 
-    if ext == ".tex" or ext == "":
+    # .tex with no path qualifier could be a CTAN-supplied .code.tex (TikZ libs,
+    # babel .ini, .dfu, .lua, .dict package files) -- treat as installable unless
+    # it explicitly looks like a project input file.
+    if ext == "":
         return MissingKind.PROJECT_FILE
+
+    if clean.endswith(".code.tex") or clean.endswith(".ini") or clean.endswith(".dfu") or clean.endswith(".lua") or clean.endswith(".dict"):
+        return MissingKind.PACKAGE_CANDIDATE
+
+    if ext == ".tfm":
+        return MissingKind.PACKAGE_CANDIDATE
 
     if ext in INSTALLABLE_EXTENSIONS:
         return MissingKind.PACKAGE_CANDIDATE
@@ -732,36 +816,70 @@ def classify_missing_file(filename: str, context: str) -> MissingKind:
     return MissingKind.PROJECT_FILE
 
 
+# Matches either a classic TeX "! " error or a "-file-line-error"  "<file>:<line>: " prefix.
+_FILE_LINE_PREFIX = r"(?:!\s*|\S+:\d+:\s*)"
+
 def parse_missing_resource(log_text: str) -> MissingResource | None:
-    """Extract and classify the first fatal missing-file or missing-font error."""
+    """Extract and classify the earliest fatal missing-file or missing-font error.
+
+    Scans both the unwrapped and raw log text, collects every candidate match, and
+    returns the one with the smallest offset so a cascading late error cannot mask
+    the real missing package early in the document.
+    """
+    candidates: list[tuple[int, MissingResource]] = []
+    patterns = [
+        # fontspec: missing font
+        (
+            re.compile(
+                r'Package fontspec Error:\s*(?:\n\(fontspec\)\s*)?The font\s+"([^"]+)"\s*(?:\n\(fontspec\)\s*)?cannot be found'
+            ),
+            MissingKind.FONT,
+        ),
+        # TFM not loadable -> now a package candidate (see classify_missing_file)
+        (
+            re.compile(
+                r"Font\s+[^\n]+=\s*([^\s]+)\s+.*?not loadable:\s*Metric \(TFM\) file not found"
+            ),
+            MissingKind.PACKAGE_CANDIDATE,
+        ),
+        # LaTeX Error: File 'foo.sty' not found.
+        (
+            re.compile(
+                _FILE_LINE_PREFIX
+                + r"LaTeX Error:\s*File\s+[`']([^`'\r\n]+)'\s+not found\."
+            ),
+            None,
+        ),
+        # I can't find file 'foo.sty'.
+        (
+            re.compile(
+                _FILE_LINE_PREFIX + r"I can't find file\s+[`']([^`'\r\n]+)'\."
+            ),
+            None,
+        ),
+    ]
+
     for text in (unwrap_tex_log(log_text), log_text):
-        m = re.search(
-            r'Package fontspec Error:\s*(?:\n\(fontspec\)\s*)?The font\s+"([^"]+)"\s*(?:\n\(fontspec\)\s*)?cannot be found',
-            text,
-        )
-        if m:
-            return MissingResource(m.group(1), MissingKind.FONT, m.group(0))
+        for regex, kind in patterns:
+            for m in regex.finditer(text):
+                if kind is not None:
+                    fname = m.group(1)
+                    candidate = MissingResource(fname, kind, m.group(0))
+                else:
+                    fname = m.group(1).strip()
+                    context_start = max(0, m.start() - 300)
+                    context = text[context_start:m.end() + 200]
+                    candidate = MissingResource(
+                        fname,
+                        classify_missing_file(fname, context),
+                        m.group(1),
+                    )
+                candidates.append((m.start(), candidate))
 
-        m = re.search(
-            r"Font\s+[^\n]+=\s*([^\s]+)\s+.*?not loadable:\s*Metric \(TFM\) file not found",
-            text,
-        )
-        if m:
-            return MissingResource(f"{m.group(1)}.tfm", MissingKind.FONT, m.group(0))
-
-        m = re.search(r"(!\s*LaTeX Error:\s*File\s+[`']([^`'\r\n]+)'\s+not found\.)", text)
-        if m:
-            start = max(0, m.start() - 300)
-            context = text[start:m.end() + 200]
-            fname = m.group(2).strip()
-            return MissingResource(fname, classify_missing_file(fname, context), m.group(1))
-
-        m = re.search(r"(!\s*I can't find file\s+[`']([^`'\r\n]+)'\.)", text)
-        if m:
-            fname = m.group(2).strip()
-            return MissingResource(fname, classify_missing_file(fname, m.group(0)), m.group(1))
-
-    return None
+    if not candidates:
+        return None
+    candidates.sort(key=lambda pair: pair[0])
+    return candidates[0][1]
 
 
 def classify_manager_error(stderr: str, stdout: str = "") -> str:
@@ -779,8 +897,8 @@ def classify_manager_error(stderr: str, stdout: str = "") -> str:
     if any(k in combined for k in (
         "cannot contact", "could not resolve", "temporary failure in name resolution",
         "connection refused", "timed out", "network is unreachable", "proxy",
-        "repository seems to be offline", "cannot setup tlpdb", "failed to download",
-        "not a local package repository", "cannot open", "curl", "wget", "http",
+        "repository seems to be offline", "failed to download",
+        "not a local package repository", "curl", "wget",
         "ssl", "dns", "no internet", "host not found",
     )):
         return "network"
@@ -865,7 +983,7 @@ def sync_miktex_database(
     if repo:
         cmd.extend(["--repository", repo])
 
-    print(f"[*] Running: {' '.join(cmd)}")
+    print(f"[*] Running: {format_cmd(cmd)}")
     res = run_cmd(cmd, timeout=180)
     if res.returncode == 0:
         return True, None, ""
@@ -899,7 +1017,7 @@ def maybe_sync_miktex_db(
 
     if not sys.stdin.isatty():
         print(f"[!] {reason}")
-        print(f"    Command needed: {' '.join(preview)}")
+        print(f"    Command needed: {format_cmd(preview)}")
         if allow_skip:
             print("    Non-interactive terminal without --sync-db/--yes; skipping database refresh.")
             return "skipped", None, ""
@@ -907,13 +1025,21 @@ def maybe_sync_miktex_db(
         return "cancelled", None, ""
 
     print(f"[*] {reason}")
-    print(f"    Command: {' '.join(preview)}")
+    print(f"    Command: {format_cmd(preview)}")
     if allow_skip:
-        reply = input("    Refresh MiKTeX package database now? [y/N]: ").strip().lower()
+        try:
+            reply = input("    Refresh MiKTeX package database now? [y/N]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return "cancelled", None, ""
         if reply not in {"y", "yes"}:
             return "skipped", None, ""
     else:
-        reply = input("    Sync MiKTeX package database from --repo now? [y/N/skip]: ").strip().lower()
+        try:
+            reply = input("    Sync MiKTeX package database from --repo now? [y/N/skip]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return "cancelled", None, ""
         if reply in {"s", "skip"}:
             print("[!] Continuing with existing local MiKTeX package database (does NOT reflect --repo).")
             return "skipped", None, ""
@@ -1025,13 +1151,17 @@ def prompt_user_selection(
         pkg = candidates[0]
         cmd = build_install_command(env, pkg, repo, usermode, admin)
         print(f"[*] Matched '{missing_file}' -> package '{pkg}' ({env.distro}).")
-        print(f"    Command: {' '.join(cmd)}")
+        print(f"    Command: {format_cmd(cmd)}")
         if auto_yes:
             return pkg
         if not sys.stdin.isatty():
             print("[!] Non-interactive terminal and --yes not set. Skipping installation.")
             return None
-        reply = input(f"    Install '{pkg}'? [y/N]: ").strip().lower()
+        try:
+            reply = input(f"    Install '{pkg}'? [y/N]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return None
         return pkg if reply in {"y", "yes"} else None
 
     print(f"[*] Multiple packages provide '{missing_file}':")
@@ -1040,7 +1170,11 @@ def prompt_user_selection(
     if auto_yes or not sys.stdin.isatty():
         print("[!] Ambiguous package match; please install the desired package manually.")
         return None
-    choice = input(f"    Choose package [1-{len(candidates)}] or press Enter to cancel: ").strip()
+    try:
+        choice = input(f"    Choose package [1-{len(candidates)}] or press Enter to cancel: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return None
     if choice.isdigit():
         num = int(choice)
         if 1 <= num <= len(candidates):
@@ -1130,6 +1264,12 @@ def main() -> None:
     parser.add_argument("--yes", action="store_true", help="Confirm DB syncs and unambiguous installs without prompting")
     parser.add_argument("--max-retries", type=int, default=10, help="Maximum compile/install iterations")
     parser.add_argument(
+        "--timeout",
+        type=int,
+        default=300,
+        help="Per-compilation timeout in seconds (default 300)",
+    )
+    parser.add_argument(
         "--engine-arg",
         action="append",
         default=[],
@@ -1137,16 +1277,23 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    if args.max_retries < 1:
+        print(f"[!] --max-retries must be >= 1, got {args.max_retries}.")
+        sys.exit(2)
+    if args.timeout < 1:
+        print(f"[!] --timeout must be >= 1, got {args.timeout}.")
+        sys.exit(2)
+
     tex_file = args.tex_file.resolve()
     if not tex_file.is_file():
         print(f"[!] File not found: {tex_file}")
-        sys.exit(1)
+        sys.exit(2)
 
     try:
         env = detect_environment(args.engine, args.manager)
     except FileNotFoundError as exc:
         print(f"[!] {exc}")
-        sys.exit(1)
+        sys.exit(2)
 
     print(f"[*] Engine:       {env.engine_path}")
     print(f"[*] Distribution: {env.distro} ({env.version_banner})")
@@ -1162,7 +1309,7 @@ def main() -> None:
             use_admin, mode_msg = resolve_miktex_admin_mode(env, args.admin, args.user)
         except RuntimeError as exc:
             print(f"[!] {exc}")
-            sys.exit(1)
+            sys.exit(2)
         if mode_msg:
             print(f"[*] {mode_msg}")
 
@@ -1171,7 +1318,7 @@ def main() -> None:
 
     for attempt in range(1, args.max_retries + 1):
         print(f"\n--- Compilation Attempt {attempt} ---")
-        code, log_text = compile_document(env, tex_file, args.engine_arg)
+        code, log_text = compile_document(env, tex_file, args.engine_arg, timeout=args.timeout)
 
         if code == 0:
             print("[+] Compilation succeeded.")
@@ -1181,18 +1328,24 @@ def main() -> None:
         if not missing:
             print("[!] Compilation failed, and no missing-file error was detected.")
             print(f"    Inspect the log file: {tex_file.with_suffix('.log')}")
-            sys.exit(1)
+            sys.exit(2)
 
         print(f"[!] Detected error: {missing.raw_message}")
 
         if missing.kind != MissingKind.PACKAGE_CANDIDATE:
             print_unresolvable_advice(env, missing, miktex_db_synced)
-            sys.exit(1)
+            sys.exit(2)
 
         if missing.name in attempted_files:
             print(f"[!] '{missing.name}' is still missing after an installation attempt. Stopping.")
             sys.exit(2)
         attempted_files.add(missing.name)
+
+        if not re.fullmatch(r"[A-Za-z0-9._+-]+", missing.name):
+            print(f"\n[!] '{missing.name}' is not a valid installable package name; "
+                  "refusing to pass it to the package manager.")
+            print_unresolvable_advice(env, missing, miktex_db_synced)
+            sys.exit(2)
 
         if env.distro == "texlive":
             lookup = lookup_texlive(env, missing.name, args.repo, args.usermode)
@@ -1281,7 +1434,7 @@ def main() -> None:
             sys.exit(2)
 
         install_cmd = build_install_command(env, chosen_pkg, args.repo, args.usermode, use_admin)
-        print(f"[*] Running: {' '.join(install_cmd)}")
+        print(f"[*] Running: {format_cmd(install_cmd)}")
         inst_res = run_cmd(install_cmd, timeout=300)
 
         if inst_res.returncode != 0:

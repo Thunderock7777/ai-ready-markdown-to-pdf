@@ -504,7 +504,10 @@ side-by-side preview of `page-layout: whiteboard_html` documents (`.md`,
   the current editor line; if that line is inside a marginbox, the box popup opens
   at that position (nested chains expand outer-to-inner, a different open box is
   closed first, and the page scrolls to the box so it stays in view after closing).
-  Editor-to-preview auto-scroll is disabled; preview-to-editor sync remains active.
+  Editor-to-preview auto-scroll is disabled; preview-to-editor sync remains active. Editing pauses
+  the bridge; undoing back to the exact preview text re-enables it after typing stops.
+- **Tree View** displays boxed node labels with expanded branch spacing; applies to both offline
+  and CDN HTML, and large documents build with a 300 s per-stage timeout.
 - The extension uses the config filters to build HTML; check the preview
   implementation before assuming PDF-only runner behavior applies here.
 

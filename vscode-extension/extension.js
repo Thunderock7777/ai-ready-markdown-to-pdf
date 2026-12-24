@@ -293,7 +293,7 @@ function execFileAsync(cmd, args, opts) {
     {
       windowsHide: true,
       maxBuffer: 32 * 1024 * 1024,
-      timeout: typeof timeoutMs === 'number' ? timeoutMs : 60000,
+      timeout: typeof timeoutMs === 'number' ? timeoutMs : 300000,
     },
     rest
   );
@@ -1197,10 +1197,12 @@ async function openOrUpdatePreview(doc, context) {
       ignoreEditorScrollUntil: 0,
       contentHash,
       scrollBridgeDisabled: false,
+      reconnectTimer: null,
     };
     activePanels.set(key, entry);
 
     panel.onDidDispose(() => {
+      if (entry.reconnectTimer) clearTimeout(entry.reconnectTimer);
       activePanels.delete(key);
     });
 
@@ -1235,6 +1237,7 @@ async function openOrUpdatePreview(doc, context) {
         const pos = new vscode.Position(clamped, 0);
         editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.AtTop);
       } else if (msg.type === 'wb:previewReady') {
+        if (entry.reconnectTimer) { clearTimeout(entry.reconnectTimer); entry.reconnectTimer = null; }
         const doc = await vscode.workspace.openTextDocument(entry.docUri);
         entry.contentHash = crypto.createHash('sha256').update(doc.getText()).digest('hex');
         entry.scrollBridgeDisabled = false;
@@ -1422,7 +1425,7 @@ function activate(context) {
       const doc = event.document;
       const key = doc.uri.toString();
       const entry = activePanels.get(key);
-      if (!entry || entry.scrollBridgeDisabled) return;
+      if (!entry) return;
       const isVirtualDoc = doc.isUntitled || doc.uri.scheme !== 'file';
       const ext = isVirtualDoc
         ? (doc.languageId === 'markdown' ? '.md' : '.txt')
@@ -1431,13 +1434,23 @@ function activate(context) {
       const text = doc.getText();
       if (!hasWhiteboardHtmlLayout(text)) return;
       const currentHash = crypto.createHash('sha256').update(text).digest('hex');
-      if (currentHash === entry.contentHash) return;
-      entry.scrollBridgeDisabled = true;
-      entry.contentHash = currentHash;
-      entry.panel.webview.postMessage({
-        type: 'wb:scrollBridgeDisabled',
-        message: 'Original MD file edited — scroll bridge disabled.',
-      });
+      if (!entry.scrollBridgeDisabled) {
+        if (currentHash === entry.contentHash) return;
+        entry.scrollBridgeDisabled = true;
+        entry.panel.webview.postMessage({
+          type: 'wb:scrollBridgeDisabled',
+          message: 'Original MD file edited — scroll bridge disabled.',
+        });
+      }
+      if (entry.reconnectTimer) clearTimeout(entry.reconnectTimer);
+      entry.reconnectTimer = setTimeout(() => {
+        entry.reconnectTimer = null;
+        if (!activePanels.has(key)) return;
+        if (crypto.createHash('sha256').update(doc.getText()).digest('hex') === entry.contentHash) {
+          entry.scrollBridgeDisabled = false;
+          entry.panel.webview.postMessage({ type: 'wb:scrollBridgeReenabled' });
+        }
+      }, 500);
     })
   );
 }

@@ -568,6 +568,12 @@ Version 1.8.10.2 cycle
   Starting count: 0 / 500
 
 Change ledger
+  2026-12-24 | VS Code preview: undo-to-preview-text auto-reconnects scroll bridge after 500ms debounce (frozen contentHash + banner removal); large-document build timeout raised 60s -> 300s; Tree View node boxes with matching measurement CSS and branch spacing (paddingX 14, spacingHorizontal 100, spacingVertical 24) for both offline and CDN | source +43 / -16 | 59 / 500 (versioned as 1.8.10.3 PATCH)
+
+Version 1.8.10.3 cycle
+  Starting count: 0 / 500
+
+Change ledger
 
 7. Release readiness
 -------------------

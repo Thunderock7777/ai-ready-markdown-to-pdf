@@ -150,7 +150,7 @@ def is_broad_system_dir(path: Path) -> bool:
     if resolved == resolved.parent:
         return True
     norm = os.path.normcase(os.path.normpath(str(resolved)))
-    return norm in {
+    broad = {
         os.path.normcase("/usr"),
         os.path.normcase("/usr/local"),
         os.path.normcase("/opt"),
@@ -159,6 +159,12 @@ def is_broad_system_dir(path: Path) -> bool:
         os.path.normcase("c:\\windows"),
         os.path.normcase("c:\\"),
     }
+    # Cover non-C: Windows installs via environment variables.
+    for env_var in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "SystemRoot"):
+        val = os.environ.get(env_var)
+        if val:
+            broad.add(os.path.normcase(os.path.normpath(val)))
+    return norm in broad
 
 
 def is_process_elevated() -> bool:
@@ -604,6 +610,10 @@ def detect_environment(engine: str, explicit_manager: Path | None = None) -> TeX
         explicit_manager = resolved_mgr
 
     ver = run_cmd([str(raw_engine), "--version"], timeout=15)
+    if ver.returncode != 0:
+        raise RuntimeError(
+            f"Failed to run '{raw_engine} --version': {(ver.stderr or ver.stdout).strip()}"
+        )
     banner = (ver.stdout + "\n" + ver.stderr).strip()
     first_line = banner.splitlines()[0] if banner else ""
 
@@ -699,8 +709,12 @@ def compile_document(
     tex_file: Path,
     extra_args: list[str],
     timeout: int = 300,
-) -> tuple[int, str]:
-    """Run the real compiler in the document directory without triggering silent installs."""
+) -> tuple[int, str, Path]:
+    """Run the real compiler in the document directory without triggering silent installs.
+
+    Returns (returncode, log_text, log_path) where log_path is the resolved location
+    of the .log file (honoring -output-directory / -jobname / -aux-directory).
+    """
     cmd = [
         str(env.raw_engine_path),
         "-interaction=nonstopmode",
@@ -710,26 +724,39 @@ def compile_document(
     if env.distro == "miktex":
         cmd.append("--disable-installer")
 
-    # Resolve -output-directory and -jobname from extra_args so we find the real .log.
+    # Resolve -output-directory / -aux-directory and -jobname from extra_args so we find the real .log.
     output_dir = tex_file.parent
     jobname = tex_file.stem
     i = 0
     while i < len(extra_args):
         arg = extra_args[i]
-        if arg.startswith("-output-directory="):
-            output_dir = Path(arg.split("=", 1)[1])
+        # Normalize leading -- to - for flag matching.
+        flag = arg[2:] if arg.startswith("--") and not arg.startswith("---") else arg
+        flag = flag[1:] if flag.startswith("-") else flag
+        if flag.startswith("output-directory="):
+            output_dir = Path(flag.split("=", 1)[1])
             i += 1
-        elif arg == "-output-directory" and i + 1 < len(extra_args):
+        elif flag == "output-directory" and i + 1 < len(extra_args):
             output_dir = Path(extra_args[i + 1])
             i += 2
-        elif arg.startswith("-jobname="):
-            jobname = arg.split("=", 1)[1]
+        elif flag.startswith("aux-directory="):
+            output_dir = Path(flag.split("=", 1)[1])
             i += 1
-        elif arg == "-jobname" and i + 1 < len(extra_args):
+        elif flag == "aux-directory" and i + 1 < len(extra_args):
+            output_dir = Path(extra_args[i + 1])
+            i += 2
+        elif flag.startswith("jobname=") or flag.startswith("job-name="):
+            jobname = flag.split("=", 1)[1]
+            i += 1
+        elif flag in ("jobname", "job-name") and i + 1 < len(extra_args):
             jobname = extra_args[i + 1]
             i += 2
         else:
             i += 1
+
+    # Resolve relative output directories against the compiler's cwd (tex_file.parent).
+    if not output_dir.is_absolute():
+        output_dir = tex_file.parent / output_dir
 
     log_path = output_dir / f"{jobname}.log"
 
@@ -750,36 +777,37 @@ def compile_document(
             log_text = log_path.read_text(encoding="utf-8", errors="replace") + "\n" + log_text
         except OSError:
             pass
-    return res.returncode, log_text
+    return res.returncode, log_text, log_path
+
+
+_NEW_MSG_RE = re.compile(r"^(?:!\s|l\.\d+\s|\*\s|\S+:\d+:\s)")
 
 
 def unwrap_tex_log(log_text: str) -> str:
     """Rejoin TeX log lines wrapped at the standard 79-byte column boundary.
 
     Uses byte length (not character length) so multi-byte UTF-8 lines that wrap
-    early are still rejoined. Never joins lines that begin a new error/message
-    (!, l., *, *, file:line:, etc.) so unrelated banner/rule lines are not
-    glued onto the line below.
+    early are still rejoined. Only breaks buffering on actual TeX message prefixes
+    so wrapped continuation lines (e.g. " found.") are rejoined, and unrelated
+    banner/rule lines are not glued onto the line below.
     """
     lines = log_text.splitlines()
     out: list[str] = []
     buf = ""
     for line in lines:
+        is_full = len(line.encode("utf-8")) == 79
         if buf:
-            # Stop buffering if this line starts a new TeX message.
-            if re.match(r"^(!?\s*[A-Za-z]|l\.|[*!]\s|[\S]+:\d+:)", line):
+            if _NEW_MSG_RE.match(line):
                 out.append(buf)
-                buf = ""
-                buf += line
-                if len(line.encode("utf-8")) < 79:
-                    out.append(buf)
-                    buf = ""
+                buf = line if is_full else ""
+                if not is_full:
+                    out.append(line)
             else:
                 buf += line
-                if len(line.encode("utf-8")) < 79:
+                if not is_full:
                     out.append(buf)
                     buf = ""
-        elif len(line.encode("utf-8")) >= 79:
+        elif is_full:
             buf = line
         else:
             out.append(line)
@@ -804,7 +832,7 @@ def classify_missing_file(filename: str, context: str) -> MissingKind:
     if ext == "":
         return MissingKind.PROJECT_FILE
 
-    if clean.endswith(".code.tex") or clean.endswith(".ini") or clean.endswith(".dfu") or clean.endswith(".lua") or clean.endswith(".dict"):
+    if clean.lower().endswith((".code.tex", ".ini", ".dfu", ".lua", ".dict")):
         return MissingKind.PACKAGE_CANDIDATE
 
     if ext == ".tfm":
@@ -863,7 +891,9 @@ def parse_missing_resource(log_text: str) -> MissingResource | None:
         for regex, kind in patterns:
             for m in regex.finditer(text):
                 if kind is not None:
-                    fname = m.group(1)
+                    fname = m.group(1).strip()
+                    if kind == MissingKind.PACKAGE_CANDIDATE and not fname.lower().endswith(".tfm"):
+                        fname = f"{fname}.tfm"
                     candidate = MissingResource(fname, kind, m.group(0))
                 else:
                     fname = m.group(1).strip()
@@ -872,7 +902,7 @@ def parse_missing_resource(log_text: str) -> MissingResource | None:
                     candidate = MissingResource(
                         fname,
                         classify_missing_file(fname, context),
-                        m.group(1),
+                        m.group(0),
                     )
                 candidates.append((m.start(), candidate))
 
@@ -898,7 +928,7 @@ def classify_manager_error(stderr: str, stdout: str = "") -> str:
         "cannot contact", "could not resolve", "temporary failure in name resolution",
         "connection refused", "timed out", "network is unreachable", "proxy",
         "repository seems to be offline", "failed to download",
-        "not a local package repository", "curl", "wget",
+        "not a local package repository", "cannot setup tlpdb", "curl", "wget",
         "ssl", "dns", "no internet", "host not found",
     )):
         return "network"
@@ -1294,6 +1324,9 @@ def main() -> None:
     except FileNotFoundError as exc:
         print(f"[!] {exc}")
         sys.exit(2)
+    except RuntimeError as exc:
+        print(f"[!] {exc}")
+        sys.exit(2)
 
     print(f"[*] Engine:       {env.engine_path}")
     print(f"[*] Distribution: {env.distro} ({env.version_banner})")
@@ -1318,7 +1351,7 @@ def main() -> None:
 
     for attempt in range(1, args.max_retries + 1):
         print(f"\n--- Compilation Attempt {attempt} ---")
-        code, log_text = compile_document(env, tex_file, args.engine_arg, timeout=args.timeout)
+        code, log_text, log_path = compile_document(env, tex_file, args.engine_arg, timeout=args.timeout)
 
         if code == 0:
             print("[+] Compilation succeeded.")
@@ -1326,8 +1359,19 @@ def main() -> None:
 
         missing = parse_missing_resource(log_text)
         if not missing:
+            # Surface timeout / OS errors hidden in stderr before the generic message.
+            runner_errors = [line for line in log_text.splitlines()
+                             if "Command timed out" in line or "OS error executing command" in line]
+            if runner_errors:
+                print("[!] Compilation failed before producing a usable log:")
+                for line in runner_errors:
+                    print(f"    {line}")
+                sys.exit(2)
             print("[!] Compilation failed, and no missing-file error was detected.")
-            print(f"    Inspect the log file: {tex_file.with_suffix('.log')}")
+            if log_path.is_file():
+                print(f"    Inspect the log file: {log_path}")
+            else:
+                print(f"    Inspect the log file: {tex_file.with_suffix('.log')}")
             sys.exit(2)
 
         print(f"[!] Detected error: {missing.raw_message}")
@@ -1405,6 +1449,9 @@ def main() -> None:
                     elif status == "error":
                         handle_manager_error(env, missing.name, err_kind or "other", detail)
                         sys.exit(2)
+                    elif status == "cancelled":
+                        print("[*] Cancelled by user.")
+                        sys.exit(2)
         else:
             print("[!] Unsupported or unrecognized TeX distribution; cannot map packages automatically.")
             sys.exit(2)
@@ -1450,4 +1497,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n[*] Interrupted.")
+        sys.exit(2)

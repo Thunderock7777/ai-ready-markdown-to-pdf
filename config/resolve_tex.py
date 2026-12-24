@@ -726,6 +726,7 @@ def compile_document(
 
     # Resolve -output-directory / -aux-directory and -jobname from extra_args so we find the real .log.
     output_dir = tex_file.parent
+    aux_dir = None
     jobname = tex_file.stem
     i = 0
     while i < len(extra_args):
@@ -740,10 +741,10 @@ def compile_document(
             output_dir = Path(extra_args[i + 1])
             i += 2
         elif flag.startswith("aux-directory="):
-            output_dir = Path(flag.split("=", 1)[1])
+            aux_dir = Path(flag.split("=", 1)[1])
             i += 1
         elif flag == "aux-directory" and i + 1 < len(extra_args):
-            output_dir = Path(extra_args[i + 1])
+            aux_dir = Path(extra_args[i + 1])
             i += 2
         elif flag.startswith("jobname=") or flag.startswith("job-name="):
             jobname = flag.split("=", 1)[1]
@@ -754,11 +755,15 @@ def compile_document(
         else:
             i += 1
 
+    # On MiKTeX, -aux-directory always wins for .log placement regardless of flag order.
+    log_dir = output_dir
+    if env.distro == "miktex" and aux_dir is not None:
+        log_dir = aux_dir
     # Resolve relative output directories against the compiler's cwd (tex_file.parent).
-    if not output_dir.is_absolute():
-        output_dir = tex_file.parent / output_dir
+    if not log_dir.is_absolute():
+        log_dir = tex_file.parent / log_dir
 
-    log_path = output_dir / f"{jobname}.log"
+    log_path = log_dir / f"{jobname}.log"
 
     # Remove any stale log so we never read a previous run's error output.
     try:
@@ -1371,7 +1376,7 @@ def main() -> None:
             if log_path.is_file():
                 print(f"    Inspect the log file: {log_path}")
             else:
-                print(f"    Inspect the log file: {tex_file.with_suffix('.log')}")
+                print("    No .log file was produced.")
             sys.exit(2)
 
         print(f"[!] Detected error: {missing.raw_message}")

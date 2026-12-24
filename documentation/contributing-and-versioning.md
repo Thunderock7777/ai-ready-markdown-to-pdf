@@ -580,6 +580,7 @@ Version 1.8.10.4 cycle
   Starting count: 0 / 500
 
 Change ledger
+  2026-12-24 | `setup.bat`: ask before installing Python with warning that `resolve_tex.py` will not work if declined; check installer errorlevel and verify on PATH before reporting success; fix MiKTeX package list (`setspace`, `lm`, `tex-gyre`, `mpm --update-db`, remove invalid IDs); real TeX Live check (`call tlmgr list --only-installed`); Node.js MSI 20 -> 24 and msiexec error/verification; TeX Live PATH prepend and Pandoc `%LOCALAPPDATA%\Pandoc` PATH fix; remove tracked `documentation\filter-feature-regression.pdf` | source +61 / -32 | 66 / 500 (included in 1.8.10.4 PATCH)
 
 7. Release readiness
 -------------------

@@ -56,13 +56,15 @@ if not errorlevel 1 (
     if defined HAS_WINGET (
         echo   Installing Pandoc via winget...
         winget install --source winget --exact --id JohnMacFarlane.Pandoc --accept-package-agreements --accept-source-agreements
+        if errorlevel 1 echo   [WARN] winget install for Pandoc returned an error.
         if exist "%LOCALAPPDATA%\Programs\Pandoc\pandoc.exe" set "PATH=!PATH!;%LOCALAPPDATA%\Programs\Pandoc"
         if exist "%ProgramFiles%\Pandoc\pandoc.exe" set "PATH=!PATH!;%ProgramFiles%\Pandoc"
+        if exist "%LOCALAPPDATA%\Pandoc\pandoc.exe" set "PATH=!PATH!;%LOCALAPPDATA%\Pandoc"
         where pandoc >nul 2>&1
         if not errorlevel 1 (
             echo   [SUCCESS] Pandoc has been installed!
         ) else (
-            echo   [NOTE] Pandoc was installed. Please reopen terminal if not recognized.
+            echo   [NOTE] Please reopen terminal or install Pandoc manually from: https://pandoc.org/installing.html
         )
     ) else (
         echo   [ERROR] Windows Package Manager [winget] was not found.
@@ -83,7 +85,7 @@ if errorlevel 1 (
     if exist "%ProgramFiles%\MiKTeX\miktex\bin\x64\xelatex.exe" set "PATH=!PATH!;%ProgramFiles%\MiKTeX\miktex\bin\x64"
     if exist "%LOCALAPPDATA%\Programs\MiKTeX\miktex\bin\x64\xelatex.exe" set "PATH=!PATH!;%LOCALAPPDATA%\Programs\MiKTeX\miktex\bin\x64"
     for /d %%d in (C:\texlive\*) do (
-        if exist "%%d\bin\windows\xelatex.exe" set "PATH=!PATH!;%%d\bin\windows"
+        if exist "%%d\bin\windows\xelatex.exe" set "PATH=%%d\bin\windows;!PATH!"
     )
 )
 
@@ -99,13 +101,14 @@ if not errorlevel 1 (
     echo   Installing MiKTeX with automated package installation...
     if defined HAS_WINGET (
         winget install --exact --id MiKTeX.MiKTeX --accept-package-agreements --accept-source-agreements
+        if errorlevel 1 echo   [WARN] winget install for MiKTeX returned an error.
         if exist "%ProgramFiles%\MiKTeX\miktex\bin\x64\xelatex.exe" set "PATH=!PATH!;%ProgramFiles%\MiKTeX\miktex\bin\x64"
         if exist "%LOCALAPPDATA%\Programs\MiKTeX\miktex\bin\x64\xelatex.exe" set "PATH=!PATH!;%LOCALAPPDATA%\Programs\MiKTeX\miktex\bin\x64"
         where xelatex >nul 2>&1
         if not errorlevel 1 (
             echo   [SUCCESS] MiKTeX [XeLaTeX] installed successfully!
         ) else (
-            echo   [NOTE] MiKTeX installed. Please restart your command prompt after setup.
+            echo   [NOTE] Please restart your command prompt or install MiKTeX manually from: https://miktex.org/download
         )
     ) else (
         echo   [ERROR] Winget is not available.
@@ -144,23 +147,33 @@ if not errorlevel 1 (
     if defined HAS_WINGET (
         echo   Installing Node.js LTS via winget...
         winget install --exact --id OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements
+        if errorlevel 1 echo   [WARN] winget install for Node.js returned an error.
         if exist "%ProgramFiles%\nodejs\node.exe" set "PATH=!PATH!;%ProgramFiles%\nodejs;%APPDATA%\npm"
         if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" set "PATH=!PATH!;%LOCALAPPDATA%\Programs\nodejs;%APPDATA%\npm"
         where node >nul 2>&1
         if not errorlevel 1 (
             echo   [SUCCESS] Node.js has been installed successfully!
         ) else (
-            echo   [NOTE] Node.js was installed. Please reopen terminal if not recognized.
+            echo   [NOTE] Please reopen terminal or install Node.js LTS manually from: https://nodejs.org/
         )
     ) else (
         echo   [INFO] Winget not found. Downloading Node.js LTS installer via PowerShell...
-        powershell -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (New-Object Net.WebClient).DownloadFile('https://nodejs.org/dist/v20.18.0/node-v20.18.0-x64.msi', '%TEMP%\nodejs_installer.msi')"
+        powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (New-Object Net.WebClient).DownloadFile('https://nodejs.org/dist/v24.13.0/node-v24.13.0-x64.msi', '%TEMP%\nodejs_installer.msi')"
         if exist "%TEMP%\nodejs_installer.msi" (
             echo   Running Node.js installer silently...
             msiexec /i "%TEMP%\nodejs_installer.msi" /qn /norestart
+            if errorlevel 1 (
+                echo   [ERROR] Silent Node.js install failed ^(Administrator rights may be required^).
+                echo   Please run setup.bat as Administrator or install manually from: https://nodejs.org/
+            )
             del "%TEMP%\nodejs_installer.msi" >nul 2>&1
             if exist "%ProgramFiles%\nodejs\node.exe" set "PATH=!PATH!;%ProgramFiles%\nodejs;%APPDATA%\npm"
-            echo   [SUCCESS] Node.js installed!
+            where node >nul 2>&1
+            if not errorlevel 1 (
+                echo   [SUCCESS] Node.js installed!
+            ) else (
+                echo   [NOTE] Node.js was not verified on PATH. Reopen terminal or install manually from: https://nodejs.org/
+            )
         ) else (
             echo   [ERROR] Could not download Node.js installer automatically.
             echo   Please download and install Node.js LTS from: https://nodejs.org/
@@ -224,31 +237,39 @@ if defined PY_BIN (
     echo   [OK] Python is installed: !PY_VER!
 ) else (
     echo   [MISSING] Python is not installed.
-    if defined HAS_WINGET (
-        echo   Installing Python 3.12 via winget...
-        winget install --exact --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
-        if exist "%LOCALAPPDATA%\Programs\Python\Launcher\py.exe" set "PATH=!PATH!;%LOCALAPPDATA%\Programs\Python\Launcher"
-        for /d %%d in ("%LOCALAPPDATA%\Programs\Python\Python3*") do (
-            if exist "%%~d\python.exe" set "PATH=!PATH!;%%~d;%%~d\Scripts"
-        )
-        for /d %%d in ("%ProgramFiles%\Python3*") do (
-            if exist "%%~d\python.exe" set "PATH=!PATH!;%%~d;%%~d\Scripts"
-        )
-        py -c "import sys" >nul 2>&1
-        if not errorlevel 1 (
-            set "PY_BIN=py"
+    set "INSTALL_PY="
+    set /p "INSTALL_PY=Download and install Python 3.12 now? [Y/N]: "
+    if /i "!INSTALL_PY!"=="Y" (
+        if defined HAS_WINGET (
+            echo   Installing Python 3.12 via winget...
+            winget install --exact --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
+            if errorlevel 1 echo   [WARN] winget install for Python returned an error.
+            if exist "%LOCALAPPDATA%\Programs\Python\Launcher\py.exe" set "PATH=!PATH!;%LOCALAPPDATA%\Programs\Python\Launcher"
+            for /d %%d in ("%LOCALAPPDATA%\Programs\Python\Python3*") do (
+                if exist "%%~d\python.exe" set "PATH=!PATH!;%%~d;%%~d\Scripts"
+            )
+            for /d %%d in ("%ProgramFiles%\Python3*") do (
+                if exist "%%~d\python.exe" set "PATH=!PATH!;%%~d;%%~d\Scripts"
+            )
+            py -c "import sys" >nul 2>&1
+            if not errorlevel 1 (
+                set "PY_BIN=py"
+            ) else (
+                python -c "import sys" >nul 2>&1
+                if not errorlevel 1 set "PY_BIN=python"
+            )
+            if defined PY_BIN (
+                echo   [SUCCESS] Python has been installed!
+            ) else (
+                echo   [NOTE] Python was installed. Please reopen terminal if not recognized.
+            )
         ) else (
-            python -c "import sys" >nul 2>&1
-            if not errorlevel 1 set "PY_BIN=python"
-        )
-        if defined PY_BIN (
-            echo   [SUCCESS] Python has been installed!
-        ) else (
-            echo   [NOTE] Python was installed. Please reopen terminal if not recognized.
+            echo   [ERROR] Windows Package Manager [winget] was not found.
+            echo   Please download and install Python from: https://www.python.org/downloads/
+            echo   [WARNING] Without Python, the missing TeX package resolver ^(resolve_tex.py^) will not work.
         )
     ) else (
-        echo   [ERROR] Windows Package Manager [winget] was not found.
-        echo   Please download and install Python from: https://www.python.org/downloads/
+        echo   [WARNING] Python was not installed. The missing TeX package resolver ^(resolve_tex.py^) will not work.
     )
 )
 if defined PY_BIN (
@@ -278,7 +299,7 @@ if errorlevel 1 (
 where tlmgr >nul 2>&1
 if errorlevel 1 (
     for /d %%d in (C:\texlive\*) do (
-        if exist "%%d\bin\windows\tlmgr.bat" set "PATH=!PATH!;%%d\bin\windows"
+        if exist "%%d\bin\windows\tlmgr.bat" set "PATH=%%d\bin\windows;!PATH!"
     )
 )
 
@@ -290,10 +311,13 @@ if not errorlevel 1 (
     initexmf --set-config-value [MPM]AutoInstall=1 >nul 2>&1
     echo   [OK] Automatic package installation is enabled. MiKTeX will not block on missing packages!
     
+    echo   [INFO] Updating MiKTeX package database...
+    mpm --update-db >nul 2>&1
     echo   [INFO] Pre-installing packages used by Reference Notes template...
-    set "MIKTEX_PKGS=geometry fancyhdr mathtools amsmath amscls amsfonts bm cancel mhchem physics mathrsfs fontspec xcolor etoolbox microtype parskip babel babel-bengali babel-hindi babel-chinese soul newunicodechar graphics float placeins pgf pgfplots tools booktabs multirow calc caption fvextra circuitikz siunitx algorithms algorithmicx chemfig listings enumitem tcolorbox adjustbox pgfplotstable tikz-cd hyperref bookmark xurl zref xparse"
+    set "MIKTEX_PKGS=geometry fancyhdr mathtools amsmath amscls amsfonts cancel mhchem physics mathrsfs fontspec xcolor etoolbox microtype parskip setspace lm tex-gyre babel soul newunicodechar graphics float placeins pgf pgfplots tools booktabs multirow caption fvextra circuitikz siunitx algorithms algorithmicx chemfig listings enumitem tcolorbox adjustbox tikz-cd hyperref bookmark xurl zref l3packages"
     for %%p in (!MIKTEX_PKGS!) do (
         mpm --install=%%p >nul 2>&1
+        if errorlevel 1 echo   [WARN] MiKTeX could not install package: %%p
     )
     echo   [OK] Package pre-installation completed.
     set "CONFIGURED_PACKAGES=1"
@@ -302,8 +326,13 @@ if not errorlevel 1 (
 where tlmgr >nul 2>&1
 if not errorlevel 1 (
     echo   [INFO] Detected TeX Live package manager [tlmgr].
-    echo   [INFO] Ensuring core packages and language fonts are verified...
-    echo   [OK] TeX Live package manager verified.
+    echo   [INFO] Checking installed TeX Live packages...
+    call tlmgr list --only-installed >nul 2>&1
+    if errorlevel 1 (
+        echo   [WARN] Could not read installed TeX Live packages. Run tlmgr list --only-installed for details.
+    ) else (
+        echo   [OK] TeX Live packages verified.
+    )
     set "CONFIGURED_PACKAGES=1"
 )
 

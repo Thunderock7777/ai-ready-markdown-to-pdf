@@ -533,7 +533,8 @@ Math and Unicode
     prefixes (`\left`, `\big`, etc.) and `\sqrt[n]` optional brackets.
   bold_inline_math_in_strong(Strong element) -> Strong element or nil
     Wraps safe inline `Math` nodes inside Markdown `Strong` (`**...**`) in
-    `\mathbf{...}` so bold-wrapped formulas render bold in both PDF and HTML.
+    `\mathbf{...}` so bold-wrapped formulas render bold in both PDF and HTML;
+    skips math containing accent commands that must not receive this wrapper.
   convert(text, kind) -> text
     Recursively scans balanced \mathbf/\mathrm/\mathit groups, transforms
     supported Greek commands, and leaves other or unbalanced groups alone.
@@ -586,8 +587,10 @@ Images, tables, links, environments
     normalizes slashes, and wraps in \href{run:...} to generate OS file-launch
     actions (/S/Launch) without invalid drive slashes. Leaves web URLs and anchors unchanged.
   bad_math(math_text) -> boolean
-    Detects alignment/environment constructs that must not remain nested in a
-    formatting wrapper in a table cell.
+    Detects alignment/environment constructs and accent commands (including
+    `\overrightarrow` and `\mathring`) that must not receive automatic bold
+    math wrapping; table-cell repair also moves such math outside formatting
+    wrappers while preserving adjacent text formatting.
   inline_with_content(inline, content) -> inline
     Rebuilds supported inline containers with replacement children while
     preserving their attributes, citations, quote type, or link/image target.

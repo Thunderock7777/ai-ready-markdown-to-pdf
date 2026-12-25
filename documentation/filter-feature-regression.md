@@ -145,6 +145,7 @@ Display math:
 
 Literal prompt placeholders stay prose: \[EXAM_NAME\] and \[Section Number & Name\].
 A subscripted quantity remains display math: \[E_0\].
+Bold accent cases: **$\overrightarrow{v}$** and **$\mathring{x}$**.
 
 An aligned raw-LaTeX math environment:
 \begin{align}

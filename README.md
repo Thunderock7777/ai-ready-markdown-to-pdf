@@ -29,6 +29,7 @@ Version 1.8.10.6 includes bug fixes, improved mirror resilience, and documentati
 - **`markdown-normalizer.lua` — escaped prose placeholders** (Dec 2026):
   - Restores literal placeholders such as `\[EXAM_NAME\]` and `\[Section Number & Name\]` to bracketed prose when Pandoc parses them as display math.
   - Keeps mathematical expressions such as `\[E_0\]` as math.
+  - Avoids automatic `\mathbf` wrapping for accent commands such as `\overrightarrow` and `\mathring`.
 
 - **`documentation/SKILL.md`** (Dec 2026):
   - Updated Mandatory Response Format: Doubt/Direct Answer/Why-Proof now without `\text{}` wrapping (content is plain inside `\[...\]`).

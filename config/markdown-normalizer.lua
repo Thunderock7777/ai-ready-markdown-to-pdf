@@ -2724,7 +2724,7 @@ end
 -- "Internal error: bad native font flag in map_char_to_glyph" (xdvipdfmx).
 -- Formatting wrappers are dropped from such math while adjacent text stays bold.
 local UNBOLDABLE_MATH = word_set([[
-  bar vec hat tilde dot ddot dddot acute grave check breve overline underline widehat widetilde
+  bar vec hat tilde dot ddot dddot acute grave check breve overline underline widehat widetilde overrightarrow mathring
 ]])
 local function bad_math(t)
   if t:find("\\begin%s*{") ~= nil or t:find("\\\\") ~= nil

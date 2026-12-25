@@ -1,4 +1,26 @@
 -- ======================================================================
+-- Rescue Markdown-escaped literal brackets
+-- ======================================================================
+-- Rescue Markdown-escaped literal brackets like \[Some English placeholder\]
+-- or \[EXAM_NAME\] that Pandoc's tex_math_single_backslash parsed as DisplayMath.
+local function is_escaped_prose_brackets(s)
+  local trimmed = s:match("^%s*(.-)%s*$")
+  if trimmed == "" then return false end
+  -- Real math almost always uses TeX commands or math operators
+  if trimmed:find("[\\^=<>+*/|{}%$]") then return false end
+  -- Catch ALL_CAPS_PLACEHOLDER tokens like EXAM_NAME (never matches E_0, V_eff, C_V)
+  if trimmed:match("^[A-Z][A-Z0-9]+_[A-Z0-9_]+$") then return true end
+  -- Otherwise reject underscores (subscripts) and require >= 2 multi-letter words
+  if trimmed:find("_") then return false end
+  local words = 0
+  for _ in trimmed:gmatch("%a%a+") do
+    words = words + 1
+    if words >= 2 then return true end
+  end
+  return false
+end
+
+-- ======================================================================
 --  markdown-normalizer.lua  --  Markdown/LaTeX cleanup -> publication-quality LaTeX
 --
 --  One .md / .txt file may freely mix Markdown and LaTeX:
@@ -2702,7 +2724,7 @@ end
 -- "Internal error: bad native font flag in map_char_to_glyph" (xdvipdfmx).
 -- Formatting wrappers are dropped from such math while adjacent text stays bold.
 local UNBOLDABLE_MATH = word_set([[
-  bar vec hat tilde dot ddot dddot acute grave check breve overline underline widehat widetilde
+  bar vec hat tilde dot ddot dddot acute grave check breve overline underline widehat widetilde overrightarrow mathring
 ]])
 local function bad_math(t)
   if t:find("\\begin%s*{") ~= nil or t:find("\\\\") ~= nil
@@ -3107,6 +3129,10 @@ end
 -- ----------------------------------------------------------------------
 -- Math handler: repair bold Greek / math environments first, then Unicode scripts on the result.
 local function math_pipeline(el)
+  if el.mathtype == "DisplayMath" and is_escaped_prose_brackets(el.text) then
+    -- Cleanable inputs are reparsed here, so rescue must run in this AST walk.
+    return pandoc.Str("[" .. el.text .. "]")
+  end
   local r = math_fix(el)
   return math_super(r or el) or r
 end

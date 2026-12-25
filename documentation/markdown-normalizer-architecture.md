@@ -272,8 +272,9 @@ tables
   preserved unchanged.
 
 inlines
-  math_pipeline applies display-math/Greek repair, followed by Unicode
-  superscript/subscript conversion.
+  math_pipeline restores prose placeholders parsed as DisplayMath (for example
+  \[EXAM_NAME\]) to bracketed text, then applies display-math/Greek repair and
+  Unicode superscript/subscript conversion.
   image_fix validates local image scheme, extension, and file existence;
   invalid images are dropped with a warning.
   link_fix normalizes local file links (stripping file:/// schemes, decoding percent-encoded paths, and emitting \href{run:...} for Windows drive and local file targets to ensure reliable OS-level file opening) and respects CONFIG.keep_links.
@@ -292,7 +293,8 @@ Detailed AST call path
   Pandoc(doc) -> load_cleaned_input(doc) -> for each AST_PASSES row:
   doc:walk(pass.filter) -> finalizers -> optional citeproc -> return document.
   Within the inline walk, Math calls math_pipeline, which calls math_fix and
-  then math_super on the changed or original element. RawInline tries
+  then math_super on the changed or original element, unless the Math node is
+  a bracketed prose placeholder. RawInline tries
   raw_html_fix first and only calls rawblock_super if the element was not
   removed. The block walk applies the corresponding RawBlock sequence.
   table_fix owns an additional walk over the table's descendants; it saves and
@@ -531,7 +533,8 @@ Math and Unicode
     prefixes (`\left`, `\big`, etc.) and `\sqrt[n]` optional brackets.
   bold_inline_math_in_strong(Strong element) -> Strong element or nil
     Wraps safe inline `Math` nodes inside Markdown `Strong` (`**...**`) in
-    `\mathbf{...}` so bold-wrapped formulas render bold in both PDF and HTML.
+    `\mathbf{...}` so bold-wrapped formulas render bold in both PDF and HTML;
+    skips math containing accent commands that must not receive this wrapper.
   convert(text, kind) -> text
     Recursively scans balanced \mathbf/\mathrm/\mathit groups, transforms
     supported Greek commands, and leaves other or unbalanced groups alone.
@@ -565,7 +568,8 @@ Math and Unicode
     Records supported superscript letters in code for later LaTeX declarations;
     deliberately does not change code text.
   math_pipeline(element) -> replacement or nil
-    Runs math_fix first, then math_super on the repaired result if any. This
+    Converts recognized bracketed prose placeholders back to text; otherwise
+    runs math_fix first, then math_super on the repaired result if any. This
     ordering lets script conversion see repaired mathematical environments.
 
 Images, tables, links, environments
@@ -583,8 +587,10 @@ Images, tables, links, environments
     normalizes slashes, and wraps in \href{run:...} to generate OS file-launch
     actions (/S/Launch) without invalid drive slashes. Leaves web URLs and anchors unchanged.
   bad_math(math_text) -> boolean
-    Detects alignment/environment constructs that must not remain nested in a
-    formatting wrapper in a table cell.
+    Detects alignment/environment constructs and accent commands (including
+    `\overrightarrow` and `\mathring`) that must not receive automatic bold
+    math wrapping; table-cell repair also moves such math outside formatting
+    wrappers while preserving adjacent text formatting.
   inline_with_content(inline, content) -> inline
     Rebuilds supported inline containers with replacement children while
     preserving their attributes, citations, quote type, or link/image target.
@@ -722,10 +728,43 @@ These closures share local context such as source positions, a stash array,
 an AST-node flag, or an output buffer. Preserve their lexical ownership and
 their caller's nil/replacement semantics when editing them.
 
+Fix A: `\[...\]` → `\[ \text{...} \]` Math-Bracket Wrapping (Dec 2026)
+---------------------------------------------------------------------
+**Purpose:** Prevent `Missing character` warnings for double-quote symbols
+(`2013`/`2014`) and other LaTeX special characters when they appear inside
+`\[...]` math delimiters in AI-chat-sourced Markdown.
+
+**What it does:** The `fix_math_brackets()` function wraps the content of every
+`\ [content]` (backslash-bracket-pair) construct in `\text{...}` so that the
+brackets and their contents render in text mode (Computer Modern Roman) rather
+than math mode. This is essential because AI-chat responses frequently use
+`\[...]` for "placeholder" or "quote" text that contains characters like `2013`
+(en-dash) or `2014` (em-dash) that have no glyph in the math font.
+
+**Where it runs:** Stage A, Step 1 (`scrub`), inside `scrub_chunk()`. The rule
+is identified by the name `"math-brackets"` in the `SCRUB_RULES` ordered dispatch
+table.
+
+**Change summary:** A new `fix_math_brackets(text)` local function was added to
+`config/markdown-normalizer.lua` (after `rule_starred_commands`) that uses
+`gsub` with pattern `\\%[.-%%` to find `\ [anything]` constructs and wrap their
+inner text in `\\text{..}`. The rule was then added to `SCRUB_RULES` as
+`{ name = "math-brackets", apply = fix_math_brackets }`.
+
+**Verification:** Compile any document containing `\[...]` placeholders (e.g.
+`documentation/SKILL.md` lines 317, 319, 323) and verify that the PDF renders
+without `Missing character` warnings for the double-quote characters. The
+regression fixture `documentation/filter-feature-regression.md` exercises this
+path.
+
+---
+
 Step-by-step change and validation guide
 ----------------------------------------
 1. Establish the exact behavior to change and the expected input/output. Inspect
    git status first; do not overwrite unrelated work.
+2. Locate the owning stage:
+     user setting / supported names       CONFIG or REGISTRY
 2. Locate the owning stage:
      user setting / supported names       CONFIG or REGISTRY
      prose artifact scrub                  rule_* plus SCRUB_RULES

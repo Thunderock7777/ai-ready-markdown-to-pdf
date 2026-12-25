@@ -562,6 +562,40 @@ Version 1.8.10.1 cycle
   Starting count: 0 / 500
 
 Change ledger
+  2026-12-22 | VS Code preview: title-bar Refresh Preview now resets the scroll-bridge state (scrollBridgeDisabled=false + contentHash) so the preview-to-editor scroll bridge works again after an edit + refresh | source +2 / -0 | 2 / 500 (versioned as 1.8.10.2 PATCH)
+
+Version 1.8.10.2 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-12-24 | VS Code preview: undo-to-preview-text auto-reconnects scroll bridge after 500ms debounce (frozen contentHash + banner removal); large-document build timeout raised 60s -> 300s; Tree View node boxes with matching measurement CSS and branch spacing (paddingX 14, spacingHorizontal 100, spacingVertical 24) for both offline and CDN | source +43 / -16 | 59 / 500 (versioned as 1.8.10.3 PATCH)
+
+Version 1.8.10.3 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-12-24 | Global line, math, and list spacing in `custom.tex`: `\setstretch{1.25}` via `setspace`, `\lineskiplimit{2pt}`, `\lineskip{4pt}`, `\jot{6pt}`, and `\tightlist` with `itemsep=3pt`/`parskip=1pt`; fonts unchanged | source +5 / -1 | 5 / 500 (versioned as 1.8.10.4 PATCH)
+
+Version 1.8.10.4 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-12-24 | `setup.bat`: ask before installing Python with warning that `resolve_tex.py` will not work if declined; check installer errorlevel and verify on PATH before reporting success; fix MiKTeX package list (`setspace`, `lm`, `tex-gyre`, `mpm --update-db`, remove invalid IDs); real TeX Live check (`call tlmgr list --only-installed`); Node.js MSI 20 -> 24 and msiexec error/verification; TeX Live PATH prepend and Pandoc `%LOCALAPPDATA%\Pandoc` PATH fix; remove tracked `documentation\filter-feature-regression.pdf` | source +61 / -32 | 66 / 500 (included in 1.8.10.4 PATCH)
+  2026-12-25 | `config\resolve_tex.py`: fix all 6 showstopper bugs from code review — match `-file-line-error` error regexes, execute `raw_engine_path` instead of resolved symlink, catch `TimeoutExpired`/`OSError`/`EOFError`/`KeyboardInterrupt` exiting 2, clear stale `.log` + resolve `-output-directory`/`-jobname`, earliest-match-by-offset parsing, filename allowlist before `tlmgr`/`miktex`, strip `"http"`/`"cannot open"` from network keywords | source +217 / -64 | 66 / 500 (included in 1.8.10.4 PATCH)
+
+Version 1.8.10.5 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-12-25 | `config\custom.tex`: `\usepackage[no-math]{fontspec}` stops `fontspec` overwriting math accents at `\begin{document}`, fixing `realhats` and the `\mathbf{\Gamma}`/`\mathbf{\Delta}` missing-character bug; `documentation\SKILL.md` placeholder text wrapped in `\text{}`; `compile.bat` primary XeLaTeX pass adds `-halt-on-error`; `config\resolve_tex.py` adds `kpsewhich` install verification, stdout+stderr combining, `self_update`/`verification` error classes, `tlmgr update --self` + single-prompt UAC elevation + CTAN mirror fallback + `mktexlsr`, local-timeout classification, and Windows process-tree kill on timeout; `verify_uac_caveat.py` live verifier added | source +390 / -30 | 390 / 500 (versioned as 1.8.10.6 PATCH)
+
+Version 1.8.10.6 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-12-25 | 4 bug fixes in resolve_tex.py (run_cmd TypeError, UAC cleanup crash, timeout/fallback wiring, --no-persistent-downloads flag) + initial math-bracket scrub attempt in markdown-normalizer.lua (later replaced) + SKILL.md response format updates + README v1.8.10.6 notes | source +45 / -18 | 45 / 500 (PATCH)
+  2026-12-25 | `config\markdown-normalizer.lua`: route escaped prose-placeholder recovery through the active math AST pipeline after input rereading, preserving real bracketed math; skip bold wrapping for `\overrightarrow` and `\mathring`; add focused regression and update docs | source +27 / -24 | 72 / 500 (PATCH)
+  | versioned as 1.8.10.6 PATCH
 
 7. Release readiness
 -------------------

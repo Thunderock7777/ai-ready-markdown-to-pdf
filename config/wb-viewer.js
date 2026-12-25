@@ -16,6 +16,10 @@
         banner.textContent = msg;
         document.body.appendChild(banner);
       }
+    } else if (e.data.type === 'wb:scrollBridgeReenabled') {
+      var oldBanner = document.getElementById('wbScrollBridgeBanner');
+      if (oldBanner && oldBanner.parentNode) oldBanner.parentNode.removeChild(oldBanner);
+      setStatus('');
     }
   }
   if (window.__wbVsCodeApi && typeof window.__wbVsCodeApi.onmessage === 'function') {
@@ -2097,9 +2101,9 @@
         var opts = {
           maxWidth: 340,
           duration: 240,
-          paddingX: 10,
-          spacingHorizontal: 92,
-          spacingVertical: 6,
+          paddingX: 14,
+          spacingHorizontal: 100,
+          spacingVertical: 24,
           autoFit: false,
           style: function(id) {
             return '.' + id + ' { --markmap-circle-open-bg: #0f172a; --markmap-text-color: #f5eedc; --markmap-code-bg: rgba(245,238,220,0.14); --markmap-code-color: #fde68a; --markmap-a-color: #93c5fd; --markmap-a-hover-color: #bfdbfe; color: #f5eedc; }\n' +

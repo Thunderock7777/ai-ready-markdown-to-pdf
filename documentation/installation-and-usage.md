@@ -74,7 +74,9 @@ What to install
    - Verifies or installs Pandoc via winget.
    - Verifies or installs MiKTeX / XeLaTeX via winget.
    - Verifies or installs Node.js & npm via winget or the official MSI installer, and installs the local `config\markmap` bundle (`d3`, `markmap-lib`, `markmap-view`) for offline `whiteboard_html` Tree View.
-   - Pre-installs and configures required LaTeX packages with automatic on-the-fly downloads enabled (`initexmf --set-config-value [MPM]AutoInstall=1`).
+   - Verifies installer results with `errorlevel` and tool-on-PATH checks before reporting success; warns instead on failed installs.
+   - Configures LaTeX packages: MiKTeX automatic on-the-fly downloads (`initexmf --set-config-value [MPM]AutoInstall=1`), `mpm --update-db` plus pre-install of required packages (including `setspace`, `lm`, `tex-gyre`); TeX Live via `call tlmgr list --only-installed`.
+   - If Python is missing, **asks before installing** (`[Y/N]`). Declining skips installation and warns that the missing TeX package resolver (`resolve_tex.py`) will not work.
    - Checks (and NEVER installs) optional language runtimes (Python + numpy/matplotlib, GCC, G++, Java, and Mermaid CLI `mmdc`) and reports their readiness.
 
 1. Pandoc
@@ -504,7 +506,10 @@ side-by-side preview of `page-layout: whiteboard_html` documents (`.md`,
   the current editor line; if that line is inside a marginbox, the box popup opens
   at that position (nested chains expand outer-to-inner, a different open box is
   closed first, and the page scrolls to the box so it stays in view after closing).
-  Editor-to-preview auto-scroll is disabled; preview-to-editor sync remains active.
+  Editor-to-preview auto-scroll is disabled; preview-to-editor sync remains active. Editing pauses
+  the bridge; undoing back to the exact preview text re-enables it after typing stops.
+- **Tree View** displays boxed node labels with expanded branch spacing; applies to both offline
+  and CDN HTML, and large documents build with a 300 s per-stage timeout.
 - The extension uses the config filters to build HTML; check the preview
   implementation before assuming PDF-only runner behavior applies here.
 

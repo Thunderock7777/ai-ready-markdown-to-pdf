@@ -18,6 +18,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+from typing import Any
 
 
 class MissingKind(Enum):
@@ -82,7 +84,14 @@ OS_DISTRO_MARKERS = (
     "Gentoo", "Alpine", "FreeBSD", "NetBSD", "OpenBSD", "Cygwin",
 )
 
-FALLBACK_CTAN_REPO = "https://mirror.ctan.org/systems/texlive/tlnet"
+FALLBACK_CTAN_REPOS: tuple[str, ...] = (
+    "https://ftp.jaist.ac.jp/pub/CTAN/systems/texlive/tlnet",
+    "https://mirrors.rit.edu/CTAN/systems/texlive/tlnet",
+    "https://mirror.ctan.org/systems/texlive/tlnet",
+)
+FALLBACK_CTAN_REPO = FALLBACK_CTAN_REPOS[0]
+
+_STREAM_LOCK = threading.Lock()
 
 
 def kill_process_tree(proc: subprocess.Popen[str]) -> None:
@@ -108,34 +117,78 @@ def run_cmd(
     cmd: list[str],
     cwd: Path | None = None,
     timeout: int = 120,
+    env: dict[str, str] | None = None,
+    stream_prefix: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     proc: subprocess.Popen[str] | None = None
+    out_chunks: list[str] = []
+    err_chunks: list[str] = []
+    t_out: threading.Thread | None = None
+    t_err: threading.Thread | None = None
+
+    def _drain(pipe: Any, sink: list[str]) -> None:
+        try:
+            for line in iter(pipe.readline, ""):
+                sink.append(line)
+                if stream_prefix is not None:
+                    with _STREAM_LOCK:
+                        sys.stdout.write(f"{stream_prefix}{line}")
+                        sys.stdout.flush()
+        except OSError:
+            pass
+        finally:
+            try:
+                pipe.close()
+            except OSError:
+                pass
+
     try:
         proc = subprocess.Popen(
             cmd,
             cwd=str(cwd) if cwd else None,
+            env=env,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
+            bufsize=1,
         )
-        stdout, stderr = proc.communicate(timeout=timeout)
+        t_out = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
+        t_err = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
+        t_out.start()
+        t_err.start()
+
+        rc = proc.wait(timeout=timeout)
+        t_out.join(timeout=5)
+        t_err.join(timeout=5)
         return subprocess.CompletedProcess(
-            args=cmd, returncode=proc.returncode, stdout=stdout, stderr=stderr
+            args=cmd,
+            returncode=rc,
+            stdout="".join(out_chunks),
+            stderr="".join(err_chunks),
         )
     except subprocess.TimeoutExpired:
         if proc is not None:
             kill_process_tree(proc)
             try:
-                proc.communicate(timeout=10)
+                proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 pass
+        if t_out is not None:
+            t_out.join(timeout=5)
+        if t_err is not None:
+            t_err.join(timeout=5)
+        partial_out = "".join(out_chunks)
+        partial_err = "".join(err_chunks)
+        timeout_msg = f"Command timed out after {timeout}s."
+        full_err = f"{partial_err.rstrip()}\n{timeout_msg}".strip() if partial_err.strip() else timeout_msg
         return subprocess.CompletedProcess(
             args=cmd,
             returncode=1,
-            stdout="",
-            stderr=f"Command timed out after {timeout}s.",
+            stdout=partial_out,
+            stderr=full_err,
         )
     except OSError as exc:
         return subprocess.CompletedProcess(
@@ -885,6 +938,7 @@ def classify_missing_file(filename: str, context: str) -> MissingKind:
 # Matches either a classic TeX "! " error or a "-file-line-error"  "<file>:<line>: " prefix.
 _FILE_LINE_PREFIX = r"(?:!\s*|\S+:\d+:\s*)"
 
+
 def parse_missing_resource(log_text: str) -> MissingResource | None:
     """Extract and classify the earliest fatal missing-file or missing-font error.
 
@@ -959,8 +1013,10 @@ def combine_output(res: subprocess.CompletedProcess[str]) -> str:
 def classify_manager_error(stderr: str, stdout: str = "") -> str:
     combined = (stderr + "\n" + stdout).lower()
     # Local runner failures synthesized by run_cmd() are not package-manager/network errors.
-    if combined.strip().startswith(("command timed out", "os error executing command")):
+    if combined.strip().startswith("os error executing command"):
         return "other"
+    if "command timed out after" in combined:
+        return "timeout"
     if any(k in combined for k in (
         "tlmgr itself needs to be updated",
         "tlmgr update --self",
@@ -979,8 +1035,11 @@ def classify_manager_error(stderr: str, stdout: str = "") -> str:
     )):
         return "version"
     if any(k in combined for k in (
-        "cryptographic signature", "verification of checksum",
-        "verify-repo", "pubkey", "gpg",
+        "cryptographic signature verification failed",
+        "verification of checksum",
+        "verify-repo=all",
+        "signature does not match",
+        "failed to verify",
     )):
         return "verification"
     if any(k in combined for k in (
@@ -992,6 +1051,20 @@ def classify_manager_error(stderr: str, stdout: str = "") -> str:
     )):
         return "network"
     return "other"
+
+
+def texlive_subprocess_env() -> dict[str, str]:
+    """Force TeX Live on Windows to use its own bundled curl/xzdec/tar instead of PATH tools."""
+    env = os.environ.copy()
+    env["TEXLIVE_PREFER_OWN"] = "1"
+    return env
+
+
+def tlmgr_supports_prefetch(env: TeXEnvironment) -> bool:
+    if env.distro != "texlive" or not env.manager_path:
+        return False
+    res = run_cmd([str(env.manager_path), "--help"], timeout=15, env=texlive_subprocess_env())
+    return "--prefetch" in (res.stdout + "\n" + res.stderr)
 
 
 def lookup_texlive(
@@ -1031,7 +1104,7 @@ def lookup_texlive(
         cmd.extend(["--repository", repo])
     cmd.extend(["search", "--global", "--file", pattern])
 
-    res = run_cmd(cmd, timeout=60)
+    res = run_cmd(cmd, timeout=60, env=texlive_subprocess_env())
     if res.returncode != 0:
         err_kind = classify_manager_error(res.stderr, res.stdout)
         return LookupResult([], [], err_kind, combine_output(res))
@@ -1072,7 +1145,7 @@ def sync_miktex_database(
     if repo:
         cmd.extend(["--repository", repo])
 
-    print(f"[*] Running: {format_cmd(cmd)}")
+    print(f"[*] Running: {format_cmd(cmd)}", flush=True)
     res = run_cmd(cmd, timeout=180)
     if res.returncode == 0:
         return True, None, ""
@@ -1205,10 +1278,19 @@ def build_install_command(
     repo: str | None,
     usermode: bool,
     admin: bool,
+    no_persistent: bool = False,
+    disable_prefetch: bool = False,
+    verbose: bool = False,
 ) -> list[str]:
     assert env.manager_path is not None
     if env.distro == "texlive":
         cmd = [str(env.manager_path)]
+        if verbose:
+            cmd.append("-v")
+        if no_persistent:
+            cmd.append("--no-persistent-downloads")
+        if disable_prefetch:
+            cmd.extend(["--prefetch", "0"])
         if usermode:
             cmd.append("--usermode")
         if repo:
@@ -1243,9 +1325,21 @@ def is_texlive_writable(texmf_root: Path | None) -> bool:
     return True
 
 
-def build_texlive_self_update_cmd(env: TeXEnvironment, repo: str | None) -> list[str]:
+def build_texlive_self_update_cmd(
+    env: TeXEnvironment,
+    repo: str | None,
+    no_persistent: bool = False,
+    disable_prefetch: bool = False,
+    verbose: bool = False,
+) -> list[str]:
     assert env.manager_path is not None
     cmd = [str(env.manager_path)]
+    if verbose:
+        cmd.append("-v")
+    if no_persistent:
+        cmd.append("--no-persistent-downloads")
+    if disable_prefetch:
+        cmd.extend(["--prefetch", "0"])
     if repo:
         cmd.extend(["--repository", repo])
     cmd.extend(["update", "--self"])
@@ -1260,6 +1354,8 @@ def find_mktexlsr(env: TeXEnvironment) -> Path | None:
 def run_cmds_sequential(
     cmds: list[list[str]],
     timeout: int = 300,
+    env: dict[str, str] | None = None,
+    stream: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     """Run commands in order, stopping at the first failure and accumulating output."""
     out_chunks: list[str] = []
@@ -1267,8 +1363,13 @@ def run_cmds_sequential(
     last_cmd: list[str] = cmds[-1] if cmds else []
     for cmd in cmds:
         last_cmd = cmd
-        print(f"[*] Running: {format_cmd(cmd)}")
-        res = run_cmd(cmd, timeout=timeout)
+        print(f"[*] Running: {format_cmd(cmd)}", flush=True)
+        res = run_cmd(
+            cmd,
+            timeout=timeout,
+            env=env,
+            stream_prefix="    | " if stream else None,
+        )
         if res.stdout.strip():
             out_chunks.append(res.stdout.strip())
         if res.stderr.strip():
@@ -1302,15 +1403,15 @@ def run_cmds_elevated_windows(
         )
 
     for cmd in cmds:
-        print(f"[*] Running (elevated): {format_cmd(cmd)}")
+        print(f"[*] Running (elevated): {format_cmd(cmd)}", flush=True)
 
-    with tempfile.TemporaryDirectory(prefix="resolve_tex_elev_") as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="resolve_tex_elev_", ignore_cleanup_errors=True) as tmp_dir:
         tmp_path = Path(tmp_dir)
         script_path = tmp_path / "run_elevated.cmd"
         out_path = tmp_path / "output.log"
         rc_path = tmp_path / "exitcode.txt"
 
-        lines = ["@echo off", "chcp 65001 >nul", "set RC=0"]
+        lines = ["@echo off", "chcp 65001 >nul", "set RC=0", "set TEXLIVE_PREFER_OWN=1"]
         for cmd in cmds:
             cmdline = subprocess.list2cmdline(cmd).replace("%", "%%")
             lines.append(f'call {cmdline} >> "{out_path}" 2>&1')
@@ -1379,15 +1480,15 @@ def refresh_filename_db(env: TeXEnvironment, admin: bool, elevate_windows: bool 
         cmd = [str(mktexlsr)]
         if elevate_windows and os.name == "nt" and not is_process_elevated():
             return run_cmds_elevated_windows([cmd], timeout=120).returncode == 0
-        print(f"[*] Running: {format_cmd(cmd)}")
-        return run_cmd(cmd, timeout=120).returncode == 0
+        print(f"[*] Running: {format_cmd(cmd)}", flush=True)
+        return run_cmd(cmd, timeout=120, env=texlive_subprocess_env()).returncode == 0
 
     if env.distro == "miktex" and env.manager_path:
         cmd = [str(env.manager_path)]
         if admin:
             cmd.append("--admin")
         cmd.extend(["--disable-installer", "fndb", "refresh"])
-        print(f"[*] Running: {format_cmd(cmd)}")
+        print(f"[*] Running: {format_cmd(cmd)}", flush=True)
         return run_cmd(cmd, timeout=120).returncode == 0
 
     return False
@@ -1401,11 +1502,14 @@ def prompt_user_selection(
     usermode: bool,
     admin: bool,
     auto_yes: bool,
+    disable_prefetch: bool = False,
 ) -> str | None:
     """Confirm with the user before mutating their TeX environment."""
     if len(candidates) == 1:
         pkg = candidates[0]
-        cmd = build_install_command(env, pkg, repo, usermode, admin)
+        cmd = build_install_command(
+            env, pkg, repo, usermode, admin, disable_prefetch=disable_prefetch
+        )
         print(f"[*] Matched '{missing_file}' -> package '{pkg}' ({env.distro}).")
         print(f"    Command: {format_cmd(cmd)}")
         if auto_yes:
@@ -1495,6 +1599,9 @@ def handle_manager_error(
     elif err_kind == "verification":
         print(f"\n[!] Repository signature/checksum verification failed:\n{detail}")
         print(f"    The configured mirror may be out of sync or missing keys. Try passing `--repo {FALLBACK_CTAN_REPO}`.")
+    elif err_kind == "timeout":
+        print(f"\n[!] Package manager timed out (stalled mirror or blocked UAC/downloader):\n{detail}")
+        print(f"    Retry with `--repo {FALLBACK_CTAN_REPO}` or check if a Windows UAC prompt was waiting.")
     else:
         print(f"\n[!] Package manager operation failed:\n{detail}")
 
@@ -1579,6 +1686,7 @@ def main() -> None:
 
     attempted_files: set[str] = set()
     miktex_db_synced = False
+    tlmgr_prefetch_supported: bool | None = None
 
     for attempt in range(1, args.max_retries + 1):
         print(f"\n--- Compilation Attempt {attempt} ---")
@@ -1623,12 +1731,17 @@ def main() -> None:
             sys.exit(2)
 
         effective_repo = args.repo
+        lookup_fallbacks = list(FALLBACK_CTAN_REPOS) if effective_repo is None else []
         if env.distro == "texlive":
             lookup = lookup_texlive(env, missing.name, effective_repo, args.usermode)
-            if lookup.error_kind in {"network", "verification"} and effective_repo is None:
-                print(f"[*] Default TeX Live mirror failed ({lookup.error_kind}); "
-                      f"retrying lookup via {FALLBACK_CTAN_REPO}...")
-                effective_repo = FALLBACK_CTAN_REPO
+            while lookup.error_kind in {"network", "verification", "timeout"} and lookup_fallbacks:
+                next_repo = lookup_fallbacks.pop(0)
+                print(
+                    f"[*] TeX Live mirror failed ({lookup.error_kind}); "
+                    f"retrying lookup via {next_repo}...",
+                    flush=True,
+                )
+                effective_repo = next_repo
                 lookup = lookup_texlive(env, missing.name, effective_repo, args.usermode)
         elif env.distro == "miktex":
             if not env.manager_path:
@@ -1710,8 +1823,19 @@ def main() -> None:
             print_unresolvable_advice(env, missing, miktex_db_synced)
             sys.exit(2)
 
+        if env.distro == "texlive" and tlmgr_prefetch_supported is None:
+            tlmgr_prefetch_supported = tlmgr_supports_prefetch(env)
+        disable_prefetch = bool(tlmgr_prefetch_supported)
+
         chosen_pkg = prompt_user_selection(
-            env, missing.name, lookup.packages, effective_repo, args.usermode, use_admin, args.yes
+            env,
+            missing.name,
+            lookup.packages,
+            effective_repo,
+            args.usermode,
+            use_admin,
+            args.yes,
+            disable_prefetch=disable_prefetch,
         )
         if not chosen_pkg:
             print("[*] Cancelled by user.")
@@ -1726,19 +1850,39 @@ def main() -> None:
         )
         need_self_update = False
         self_update_attempts = 0
-        did_repo_fallback = effective_repo is not None
+        fallback_queue = list(lookup_fallbacks)
         did_fndb_refresh = False
+        no_persistent = False
+        verbose_tlmgr = False
+        tl_env = texlive_subprocess_env() if env.distro == "texlive" else None
         installed_ok = False
         resolved_path = ""
         inst_res = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="")
         inst_detail = ""
         inst_err_kind = "other"
 
-        for _ in range(4):
-            install_cmd = build_install_command(env, chosen_pkg, effective_repo, args.usermode, use_admin)
+        for _ in range(len(FALLBACK_CTAN_REPOS) + 3):
+            install_cmd = build_install_command(
+                env,
+                chosen_pkg,
+                effective_repo,
+                args.usermode,
+                use_admin,
+                no_persistent=no_persistent,
+                disable_prefetch=disable_prefetch,
+                verbose=verbose_tlmgr,
+            )
             batch: list[list[str]] = []
             if env.distro == "texlive" and need_self_update:
-                batch.append(build_texlive_self_update_cmd(env, effective_repo))
+                batch.append(
+                    build_texlive_self_update_cmd(
+                        env,
+                        effective_repo,
+                        no_persistent=no_persistent,
+                        disable_prefetch=disable_prefetch,
+                        verbose=verbose_tlmgr,
+                    )
+                )
                 self_update_attempts += 1
             batch.append(install_cmd)
             if env.distro == "texlive":
@@ -1746,11 +1890,15 @@ def main() -> None:
                 if mktexlsr and (use_elevation or need_self_update):
                     batch.append([str(mktexlsr)])
 
+            install_timeout = 240 if need_self_update else 120
             if use_elevation:
-                print("[*] TeX Live tree requires administrator rights; requesting Windows elevation (UAC)...")
-                inst_res = run_cmds_elevated_windows(batch, timeout=300)
+                print(
+                    "[*] TeX Live tree requires administrator rights; requesting Windows elevation (UAC)...",
+                    flush=True,
+                )
+                inst_res = run_cmds_elevated_windows(batch, timeout=install_timeout)
             else:
-                inst_res = run_cmds_sequential(batch, timeout=300)
+                inst_res = run_cmds_sequential(batch, timeout=install_timeout, env=tl_env, stream=True)
 
             inst_detail = combine_output(inst_res)
             inst_err_kind = classify_manager_error(inst_res.stderr, inst_res.stdout)
@@ -1778,8 +1926,11 @@ def main() -> None:
             if env.distro == "texlive" and inst_err_kind == "self_update" and self_update_attempts < 1:
                 if args.usermode:
                     break
-                print("[*] tlmgr requires a self-update before installing packages; "
-                      "running `tlmgr update --self` automatically...")
+                print(
+                    "[*] tlmgr requires a self-update before installing packages; "
+                    "running `tlmgr update --self` automatically...",
+                    flush=True,
+                )
                 need_self_update = True
                 continue
 
@@ -1792,18 +1943,25 @@ def main() -> None:
                 and not is_process_elevated()
                 and not args.usermode
             ):
+                print("[*] Permission error detected; retrying with Windows elevation (UAC)...", flush=True)
                 use_elevation = True
                 continue
 
-            # Automated recovery 3: mirror / pubkey / network / persistent self_update -> CTAN redirector
+            # Automated recovery 3: mirror / network / timeout / persistent self_update -> next direct mirror
             if (
                 env.distro == "texlive"
-                and inst_err_kind in {"network", "verification", "self_update"}
-                and not did_repo_fallback
+                and inst_err_kind in {"network", "verification", "self_update", "timeout"}
+                and (fallback_queue or not no_persistent)
             ):
-                print(f"[*] Retrying with official CTAN redirector ({FALLBACK_CTAN_REPO})...")
-                effective_repo = FALLBACK_CTAN_REPO
-                did_repo_fallback = True
+                if fallback_queue:
+                    effective_repo = fallback_queue.pop(0)
+                no_persistent = True
+                verbose_tlmgr = True
+                print(
+                    f"[!] Previous install attempt failed ({inst_err_kind}, exit={inst_res.returncode}); "
+                    f"retrying via {effective_repo or 'configured mirror'} with --no-persistent-downloads -v...",
+                    flush=True,
+                )
                 continue
 
             break

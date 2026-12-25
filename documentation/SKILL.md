@@ -184,6 +184,29 @@ Deliberate phased generation and **deliberate phased auditing** are explicitly a
   * Distinguish branches and node types using shapes (`[...]`, `{...}`, `([...])`), solid `-->` vs. dashed `-.->` arrows, and bold text — never colored `style`/`classDef` fills.
 * **Print Legibility Standard:** Ensure high contrast (no faint gray text or ultra-thin hairlines that vanish on monochrome laser/inkjet printouts), readable font sizes, and crisp spacing across all three engines.
 
+### 0.13 Python Graph Caption Lock (Physical Takeaway Beneath Every Plot)
+
+* **Mandatory Italic Caption Beneath Every `python show=false trusted=true` Fence:** Across all modes that generate, preserve, or audit quantitative plots (`MODE 3`, `MODE 4`, `MODE 5`, `MODE 6`, `MODE 7`), every ```` ```python show=false trusted=true ```` graph block MUST be followed immediately beneath its closing ```` ``` ```` fence (after one blank line) by a concise Markdown italic caption explaining **what the graph is trying to tell**:
+
+  ```python show=false trusted=true
+  import numpy as np
+  import matplotlib.pyplot as plt
+  # ... monochrome-safe plot code ...
+  plt.tight_layout()
+  ```
+
+  *Wave-packet snapshots showing that the Gaussian envelope advances at the group velocity $v_g$, moving twice as fast as the internal carrier crests ($v_p = v_g/2$) for a non-relativistic free particle.*
+
+* **Explain the Takeaway (Do Not Just Repeat `ax.set_title`):**
+  * While `ax.set_title(...)` names the plot, the italic caption beneath the fence MUST state the **physical message** the reader should extract from the graph—such as the dominant trend, regime crossover, asymptote, node count, peak shift, or contrast between curves.
+  * Keep it to **1–2 concise sentences** in plain italic Markdown (`*...*`). Use inline `$...$` math where helpful; never use display `$$...$$`.
+  * **No Hardcoded Figure Numbers:** Do NOT prefix with manual labels like `Figure 1:` or `Plot 3.2:`.
+  * **No Duplicate Caption Inside Matplotlib:** Do NOT add `fig.text(...)` caption paragraphs inside the image; keep the explanatory caption strictly in Markdown beneath the fence.
+* **PYQ Spoiler-Free Rule (`MODE 5` & `MODE 6`):**
+  * For **question-embedded** Python graphs (including `2x2` plot options `(A)`–`(D)`), do **NOT** explain the answer or physical takeaway that gives away the solution. Either reproduce the exam paper's exact caption verbatim or write a strictly **neutral, descriptive** italic label (e.g., *Potential profile $V(x)$ given in the question.* or *Four candidate dispersion plots for options (A)–(D).*).
+  * For **solution-clarification** or **missing-topic** graphs added during `MODE 6`, write the full physical-takeaway caption as normal.
+* **Preservation & Pairing Lock:** During `MODE 4` (marginbox unwrapping), `MODE 6`, `MODE 7`, and Pass 2+ audits (`MODE 3`, `MODE 5`, `MODE 6`), keep every `python show=false trusted=true` block paired with its italic caption line right beneath it, and add a takeaway caption (or neutral label for PYQ stems) to any existing Python graph that lacks one.
+
 ---
 
 ## 1. MODE DISPATCH & PREREQUISITES MANIFEST
@@ -314,13 +337,13 @@ For every syllabus sub-topic (and every nested detail listed under it in `[SECTI
 
 ### MANDATORY RESPONSE FORMAT
 
-**Doubt:** \[\text{Clear, exact 1-line restatement of my doubt}\]
+**Doubt:** \[Clear, exact 1-line restatement of my doubt\]
 
-**Direct Answer:** \[\text{Immediate 1–2 sentence verdict, rule, or core reason.}\]
+**Direct Answer:** \[Immediate 1–2 sentence verdict, rule, or core reason.\]
 
 **Why / Proof (Minimal Steps):**
 
-* \[\text{Exact bullet points or math steps that resolve the doubt—cut anything not directly needed.}\]
+* \[Exact bullet points or math steps that resolve the doubt—cut anything not directly needed.\]
 
 ---
 

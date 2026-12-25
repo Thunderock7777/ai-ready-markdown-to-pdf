@@ -9,6 +9,29 @@ while LaTeX fences render source snippets without executing them.
 
 **Current project version: v1.8.10.6**.
 
+## v1.8.10.6 (unreleased)
+
+### Bug Fixes
+
+- **`resolve_tex.py` — 4 bug fixes** (Dec 2026):
+  1. `run_cmd()` TypeError on timeout: reads from exception objects (`exc.stdout`/`exc.stderr`) instead of process objects (`proc.stdout`/`proc.stderr`); adds `stdin=subprocess.DEVNULL`; preserves partial output on timeout.
+  2. Windows UAC cleanup crash: added `ignore_cleanup_errors=True` to `tempfile.TemporaryDirectory()` to prevent `WinError 32` when `tlmgr` holds `output.log` open on timeout.
+  3. Three timeout/fallback gaps fixed:
+     - Added `"timeout"` to CTAN fallback check in `lookup_texlive()` so stalls trigger redirector.
+     - Changed install timeout from 300s to `120s` (normal) / `240s` (self-update) for fail-fast behavior.
+     - Allowed `--no-persistent-downloads` retry even if repo already fell back: `(not did_repo_fallback or not no_persistent)`.
+  4. `--no-persistent-downloads` flag: added `no_persistent` parameter to `build_install_command()` and `build_texlive_self_update_cmd()`; adds `--no-persistent-downloads` for TeX Live only (not MiKTeX); flag placed before `"install"`/`"update"` alongside `--usermode` and `--repository`.
+
+- **`markdown-normalizer.lua` — Fix A** (Dec 2026):
+  - Added `fix_math_brackets()` function that wraps `\[...\]` in `\[ \text{...} \]` to prevent `Missing character` warnings for double-quote symbols (`2013`/`2014`) in LaTeX math mode.
+  - Added `math-brackets` to `SCRUB_RULES` ordered dispatch table.
+
+- **`documentation/SKILL.md`** (Dec 2026):
+  - Updated Mandatory Response Format: Doubt/Direct Answer/Why-Proof now without `\text{}` wrapping (content is plain inside `\[...\]`).
+  - Added Python Graph Caption Lock rule: every `python show=false trusted=true` fence must be followed by an italic Markdown caption beneath its closing fence explaining the physical takeaway.
+  - Added PYQ Spoiler-Free Rule for MODE 5 & MODE 6.
+  - Added Preservation & Pairing Lock for `python show=false trusted=true` blocks across MODEs 4, 6, 7 and Pass 2+ audits.
+
 > **Paste an AI chat response and compile it directly.** A copied response from
 > ChatGPT, Gemini chat, or NotebookLM can be compiled as-is when it uses
 > supported Markdown and code fences. Code execution requires standard language

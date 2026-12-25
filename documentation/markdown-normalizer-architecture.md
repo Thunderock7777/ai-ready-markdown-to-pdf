@@ -722,10 +722,43 @@ These closures share local context such as source positions, a stash array,
 an AST-node flag, or an output buffer. Preserve their lexical ownership and
 their caller's nil/replacement semantics when editing them.
 
+Fix A: `\[...\]` → `\[ \text{...} \]` Math-Bracket Wrapping (Dec 2026)
+---------------------------------------------------------------------
+**Purpose:** Prevent `Missing character` warnings for double-quote symbols
+(`2013`/`2014`) and other LaTeX special characters when they appear inside
+`\[...]` math delimiters in AI-chat-sourced Markdown.
+
+**What it does:** The `fix_math_brackets()` function wraps the content of every
+`\ [content]` (backslash-bracket-pair) construct in `\text{...}` so that the
+brackets and their contents render in text mode (Computer Modern Roman) rather
+than math mode. This is essential because AI-chat responses frequently use
+`\[...]` for "placeholder" or "quote" text that contains characters like `2013`
+(en-dash) or `2014` (em-dash) that have no glyph in the math font.
+
+**Where it runs:** Stage A, Step 1 (`scrub`), inside `scrub_chunk()`. The rule
+is identified by the name `"math-brackets"` in the `SCRUB_RULES` ordered dispatch
+table.
+
+**Change summary:** A new `fix_math_brackets(text)` local function was added to
+`config/markdown-normalizer.lua` (after `rule_starred_commands`) that uses
+`gsub` with pattern `\\%[.-%%` to find `\ [anything]` constructs and wrap their
+inner text in `\\text{..}`. The rule was then added to `SCRUB_RULES` as
+`{ name = "math-brackets", apply = fix_math_brackets }`.
+
+**Verification:** Compile any document containing `\[...]` placeholders (e.g.
+`documentation/SKILL.md` lines 317, 319, 323) and verify that the PDF renders
+without `Missing character` warnings for the double-quote characters. The
+regression fixture `documentation/filter-feature-regression.md` exercises this
+path.
+
+---
+
 Step-by-step change and validation guide
 ----------------------------------------
 1. Establish the exact behavior to change and the expected input/output. Inspect
    git status first; do not overwrite unrelated work.
+2. Locate the owning stage:
+     user setting / supported names       CONFIG or REGISTRY
 2. Locate the owning stage:
      user setting / supported names       CONFIG or REGISTRY
      prose artifact scrub                  rule_* plus SCRUB_RULES

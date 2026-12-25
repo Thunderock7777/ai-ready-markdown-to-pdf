@@ -593,6 +593,8 @@ Version 1.8.10.6 cycle
   Starting count: 0 / 500
 
 Change ledger
+  2026-12-25 | 4 bug fixes in resolve_tex.py (run_cmd TypeError, UAC cleanup crash, timeout/fallback wiring, --no-persistent-downloads flag) + Fix A math-brackets wrap in markdown-normalizer.lua + SKILL.md response format updates + README v1.8.10.6 release notes | source +45 / -18 | 45 / 500 (PATCH)
+  | versioned as 1.8.10.6 PATCH
 
 7. Release readiness
 -------------------

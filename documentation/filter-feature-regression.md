@@ -143,6 +143,9 @@ Display math:
 \int_0^1 x^2\,dx = \frac{1}{3}.
 \]
 
+Literal prompt placeholders stay prose: \[EXAM_NAME\] and \[Section Number & Name\].
+A subscripted quantity remains display math: \[E_0\].
+
 An aligned raw-LaTeX math environment:
 \begin{align}
   (a+b)^2 &= a^2 + 2ab + b^2, \\

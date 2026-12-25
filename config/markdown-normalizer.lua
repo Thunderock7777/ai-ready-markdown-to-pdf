@@ -20,14 +20,6 @@ local function is_escaped_prose_brackets(s)
   return false
 end
 
-function Math(el)
-  if el.mathtype == "DisplayMath" and is_escaped_prose_brackets(el.text) then
-    -- Plain Pandoc Str: wraps across A4, escapes '_' safely, and renders – / — in text font
-    return pandoc.Str("[" .. el.text .. "]")
-  end
-  return nil
-end
-
 -- ======================================================================
 --  markdown-normalizer.lua  --  Markdown/LaTeX cleanup -> publication-quality LaTeX
 --
@@ -3137,6 +3129,10 @@ end
 -- ----------------------------------------------------------------------
 -- Math handler: repair bold Greek / math environments first, then Unicode scripts on the result.
 local function math_pipeline(el)
+  if el.mathtype == "DisplayMath" and is_escaped_prose_brackets(el.text) then
+    -- Cleanable inputs are reparsed here, so rescue must run in this AST walk.
+    return pandoc.Str("[" .. el.text .. "]")
+  end
   local r = math_fix(el)
   return math_super(r or el) or r
 end

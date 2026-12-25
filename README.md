@@ -13,7 +13,7 @@ while LaTeX fences render source snippets without executing them.
 
 ### Upgrade from v1.8.10.5
 
-This release includes bug fixes, improved mirror resilience, and documentation updates.
+Version 1.8.10.6 includes bug fixes, improved mirror resilience, and documentation updates.
 
 ### Bug Fixes
 
@@ -26,9 +26,9 @@ This release includes bug fixes, improved mirror resilience, and documentation u
      - Allowed `--no-persistent-downloads` retry even if repo already fell back: `(not did_repo_fallback or not no_persistent)`.
   4. `--no-persistent-downloads` flag: added `no_persistent` parameter to `build_install_command()` and `build_texlive_self_update_cmd()`; adds `--no-persistent-downloads` for TeX Live only (not MiKTeX); flag placed before `"install"`/`"update"` alongside `--usermode` and `--repository`.
 
-- **`markdown-normalizer.lua` — Fix A** (Dec 2026):
-  - Added `fix_math_brackets()` function that wraps `\[...\]` in `\[ \text{...} \]` to prevent `Missing character` warnings for double-quote symbols (`2013`/`2014`) in LaTeX math mode.
-  - Added `math-brackets` to `SCRUB_RULES` ordered dispatch table.
+- **`markdown-normalizer.lua` — escaped prose placeholders** (Dec 2026):
+  - Restores literal placeholders such as `\[EXAM_NAME\]` and `\[Section Number & Name\]` to bracketed prose when Pandoc parses them as display math.
+  - Keeps mathematical expressions such as `\[E_0\]` as math.
 
 - **`documentation/SKILL.md`** (Dec 2026):
   - Updated Mandatory Response Format: Doubt/Direct Answer/Why-Proof now without `\text{}` wrapping (content is plain inside `\[...\]`).
@@ -41,7 +41,7 @@ This release includes bug fixes, improved mirror resilience, and documentation u
 | Area | v1.8.10.5 | v1.8.10.6 |
 |---|---|---|
 | `resolve_tex.py` | 6 showstopper bugs from code review | 4 additional bug fixes (TypeError, UAC, timeout/fallback, `--no-persistent-downloads`) |
-| `markdown-normalizer.lua` | Baseline | Fix A: `\[...\]` → `\[ \text{...} \]` math-bracket wrapping |
+| `markdown-normalizer.lua` | Baseline | Restores bracketed prose placeholders while preserving bracketed math |
 | `documentation/SKILL.md` | Baseline | Response format updates, Python graph caption rules |
 | `README.md` | v1.8.10.5 | v1.8.10.6 with release notes |
 | `contributing-and-versioning.md` | v1.8.10.5 | v1.8.10.6 PATCH entry added |
@@ -50,7 +50,7 @@ This release includes bug fixes, improved mirror resilience, and documentation u
 
 - Users upgrading from v1.8.10.5 should replace their `config/resolve_tex.py` and `config/markdown-normalizer.lua` files
 - The `compile.bat` interactive prompt is preserved (no `--yes` flag added)
-- `\[...\]` placeholders in documents are now automatically wrapped in `\[ \text{...} \]` to prevent `Missing character` warnings
+- Escaped prose placeholders such as `\[EXAM_NAME\]` render as bracketed text; expressions such as `\[E_0\]` remain math.
 
 ### Known Issues
 

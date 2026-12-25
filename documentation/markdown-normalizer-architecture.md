@@ -272,8 +272,9 @@ tables
   preserved unchanged.
 
 inlines
-  math_pipeline applies display-math/Greek repair, followed by Unicode
-  superscript/subscript conversion.
+  math_pipeline restores prose placeholders parsed as DisplayMath (for example
+  \[EXAM_NAME\]) to bracketed text, then applies display-math/Greek repair and
+  Unicode superscript/subscript conversion.
   image_fix validates local image scheme, extension, and file existence;
   invalid images are dropped with a warning.
   link_fix normalizes local file links (stripping file:/// schemes, decoding percent-encoded paths, and emitting \href{run:...} for Windows drive and local file targets to ensure reliable OS-level file opening) and respects CONFIG.keep_links.
@@ -292,7 +293,8 @@ Detailed AST call path
   Pandoc(doc) -> load_cleaned_input(doc) -> for each AST_PASSES row:
   doc:walk(pass.filter) -> finalizers -> optional citeproc -> return document.
   Within the inline walk, Math calls math_pipeline, which calls math_fix and
-  then math_super on the changed or original element. RawInline tries
+  then math_super on the changed or original element, unless the Math node is
+  a bracketed prose placeholder. RawInline tries
   raw_html_fix first and only calls rawblock_super if the element was not
   removed. The block walk applies the corresponding RawBlock sequence.
   table_fix owns an additional walk over the table's descendants; it saves and
@@ -565,7 +567,8 @@ Math and Unicode
     Records supported superscript letters in code for later LaTeX declarations;
     deliberately does not change code text.
   math_pipeline(element) -> replacement or nil
-    Runs math_fix first, then math_super on the repaired result if any. This
+    Converts recognized bracketed prose placeholders back to text; otherwise
+    runs math_fix first, then math_super on the repaired result if any. This
     ordering lets script conversion see repaired mathematical environments.
 
 Images, tables, links, environments

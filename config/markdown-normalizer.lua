@@ -1,4 +1,34 @@
 -- ======================================================================
+-- Rescue Markdown-escaped literal brackets
+-- ======================================================================
+-- Rescue Markdown-escaped literal brackets like \[Some English placeholder\]
+-- or \[EXAM_NAME\] that Pandoc's tex_math_single_backslash parsed as DisplayMath.
+local function is_escaped_prose_brackets(s)
+  local trimmed = s:match("^%s*(.-)%s*$")
+  if trimmed == "" then return false end
+  -- Real math almost always uses TeX commands or math operators
+  if trimmed:find("[\\^=<>+*/|{}%$]") then return false end
+  -- Catch ALL_CAPS_PLACEHOLDER tokens like EXAM_NAME (never matches E_0, V_eff, C_V)
+  if trimmed:match("^[A-Z][A-Z0-9]+_[A-Z0-9_]+$") then return true end
+  -- Otherwise reject underscores (subscripts) and require >= 2 multi-letter words
+  if trimmed:find("_") then return false end
+  local words = 0
+  for _ in trimmed:gmatch("%a%a+") do
+    words = words + 1
+    if words >= 2 then return true end
+  end
+  return false
+end
+
+function Math(el)
+  if el.mathtype == "DisplayMath" and is_escaped_prose_brackets(el.text) then
+    -- Plain Pandoc Str: wraps across A4, escapes '_' safely, and renders – / — in text font
+    return pandoc.Str("[" .. el.text .. "]")
+  end
+  return nil
+end
+
+-- ======================================================================
 --  markdown-normalizer.lua  --  Markdown/LaTeX cleanup -> publication-quality LaTeX
 --
 --  One .md / .txt file may freely mix Markdown and LaTeX:

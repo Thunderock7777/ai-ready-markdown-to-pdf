@@ -1711,13 +1711,13 @@ def main() -> None:
                 print(f"    Inspect the log file: {log_path}")
             else:
                 print("    No .log file was produced.")
-            sys.exit(2)
+            sys.exit(1)
 
         print(f"[!] Detected error: {missing.raw_message}")
 
         if missing.kind != MissingKind.PACKAGE_CANDIDATE:
             print_unresolvable_advice(env, missing, miktex_db_synced)
-            sys.exit(2)
+            sys.exit(1)
 
         if missing.name in attempted_files:
             print(f"[!] '{missing.name}' is still missing after an installation attempt. Stopping.")

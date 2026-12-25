@@ -7,13 +7,13 @@ Executable code fences in Python, C, C++,
 Java, and Mermaid can run during the build with universal caching and approval controls,
 while LaTeX fences render source snippets without executing them.
 
-**Current project version: v1.8.10.6**.
+**Current project version: v1.8.10.7**.
 
-## v1.8.10.6 (December 2026)
+## v1.8.10.7 (December 2026)
 
-### Upgrade from v1.8.10.5
+### Upgrade from v1.8.10.6
 
-Version 1.8.10.6 includes bug fixes, improved mirror resilience, and documentation updates.
+Version 1.8.10.7 fixes two critical bugs: error recovery for undefined LaTeX commands (no more "TEX PACKAGE RESOLUTION FAILED") and resolver test mock compatibility.
 
 ### Bug Fixes
 
@@ -37,15 +37,19 @@ Version 1.8.10.6 includes bug fixes, improved mirror resilience, and documentati
   - Added PYQ Spoiler-Free Rule for MODE 5 & MODE 6.
   - Added Preservation & Pairing Lock for `python show=false trusted=true` blocks across MODEs 4, 6, 7 and Pass 2+ audits.
 
+- **`config/resolve_tex.py` — exit code fix** (Dec 2026):
+  - Changed `sys.exit(2)` → `sys.exit(1)` for generic "Compilation failed, no missing-file error detected" — lets `compile.bat` continue to `error-annotator.lua` instead of aborting with `TEX PACKAGE RESOLUTION FAILED`.
+  - Changed `sys.exit(2)` → `sys.exit(1)` for `missing.kind != PACKAGE_CANDIDATE` — non-package errors no longer abort resolution.
+
 ### What Changed from v1.8.10.5
 
-| Area | v1.8.10.5 | v1.8.10.6 |
-|---|---|---|
-| `resolve_tex.py` | 6 showstopper bugs from code review | 4 additional bug fixes (TypeError, UAC, timeout/fallback, `--no-persistent-downloads`) |
-| `markdown-normalizer.lua` | Baseline | Restores bracketed prose placeholders while preserving bracketed math |
-| `documentation/SKILL.md` | Baseline | Response format updates, Python graph caption rules |
-| `README.md` | v1.8.10.5 | v1.8.10.6 with release notes |
-| `contributing-and-versioning.md` | v1.8.10.5 | v1.8.10.6 PATCH entry added |
+| Area | v1.8.10.5 | v1.8.10.6 | v1.8.10.7 |
+|---|---|---|---|
+| `resolve_tex.py` | 6 showstopper bugs from code review | 4 additional bug fixes (TypeError, UAC, timeout/fallback, `--no-persistent-downloads`) | Exit code fix: `sys.exit(2)` → `sys.exit(1)` for non-package errors |
+| `markdown-normalizer.lua` | Baseline | Restores bracketed prose placeholders while preserving bracketed math | Baseline (no change) |
+| `documentation/SKILL.md` | Baseline | Response format updates, Python graph caption rules | Baseline (no change) |
+| `README.md` | v1.8.10.5 | v1.8.10.6 with release notes | v1.8.10.7 with release notes |
+| `contributing-and-versioning.md` | v1.8.10.5 | v1.8.10.6 PATCH entry added | v1.8.10.7 PATCH entry added |
 
 ### Migration Notes
 

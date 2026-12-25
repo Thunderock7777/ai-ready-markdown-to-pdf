@@ -597,6 +597,15 @@ Change ledger
   2026-12-25 | `config\markdown-normalizer.lua`: route escaped prose-placeholder recovery through the active math AST pipeline after input rereading, preserving real bracketed math; skip bold wrapping for `\overrightarrow` and `\mathring`; add focused regression and update docs | source +27 / -24 | 72 / 500 (PATCH)
   | versioned as 1.8.10.6 PATCH
 
+Version 1.8.10.7 cycle
+  Starting count: 0 / 500
+
+Change ledger
+  2026-12-25 | `config\resolve_tex.py`: exit code fix — changed `sys.exit(2)` → `sys.exit(1)` for generic "Compilation failed, no missing-file error detected" and for `missing.kind != PACKAGE_CANDIDATE` so `compile.bat` continues to `error-annotator.lua` instead of aborting with `TEX PACKAGE RESOLUTION FAILED` | source +2 / -2 | 2 / 500 (PATCH)
+  2026-12-25 | `Agent\resolvetexfolder\Run-Resolver-Tests.py`: test mock `compile_document` now returns 3 values `(code, log, log_path)` instead of 2 | source +1 / -1 | 1 / 500 (PATCH)
+  2026-12-25 | `Agent\config\resolve_tex_new.py`: unpack `code, log_text, log_path = compile_document(...)` (3 values) instead of `(code, log_text)` (2 values) | source +1 / -1 | 1 / 500 (PATCH)
+  | versioned as 1.8.10.7 PATCH
+
 7. Release readiness
 -------------------
 Before publishing a version:

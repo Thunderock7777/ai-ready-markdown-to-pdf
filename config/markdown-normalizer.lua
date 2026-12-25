@@ -556,28 +556,6 @@ local function rule_starred_commands(text)
   return text
 end
 
--- Fix A: Wrap \[...\] in \text{} to prevent Missing character warnings
--- in LaTeX math mode. The content inside becomes text mode, so [ and ] are
--- rendered as literal characters from the Computer Modern Roman text font.
-local function fix_math_brackets(text)
-  -- Match \ [content]  (backslash-bracket pair).  Use a: pattern that
-  -- finds a literal backslash, a literal [, any characters (non-greedy),
-  -- and a literal backslash-right-bracket.  The pattern '\%([^%]%%)%
-  -- handles the nested‑bracket risk; we then trim the outer delimiters.
-  local function replacer(block)
-    -- block is the full match: e.g. \[Clear, exact 1-line restatement of my doubt\]
-    if block:match('\\text') then return block end
-    -- Extract the inner text between \ [ and \ ]
-    -- The block starts with \ [ (2 chars) and ends with \ ] (2 chars)
-    local inner = block:sub(3, #block - 2)
-    -- Wrap in \text{}
-    return '[' .. '\\text{' .. inner .. '}]'
-  end
-  -- Use gsub with a function; the pattern \\%[.-%% matches \ [anything]
-  -- where \\ = literal backslash, %[ = literal [, .- = non-greedy any char, %% = literal ]
-  return text:gsub('\\%[.-%]', replacer)
-end
-
 -- Ordered list of scrub rules.  `when` names a CONFIG flag; no `when` = always on.
 local SCRUB_RULES = {
   { name = "invisible-chars",     apply = rule_invisible_chars },
@@ -589,7 +567,6 @@ local SCRUB_RULES = {
   { name = "html-leftovers",      apply = rule_html_leftovers },
   { name = "latex-ties",          apply = rule_latex_ties },
   { name = "starred-commands",    apply = rule_starred_commands },
-  { name = "math-brackets",       apply = fix_math_brackets },
 }
 
 local function scrub_chunk(text)

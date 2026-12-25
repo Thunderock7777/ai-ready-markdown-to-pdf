@@ -17,6 +17,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 
 
 class MissingKind(Enum):
@@ -81,23 +82,55 @@ OS_DISTRO_MARKERS = (
     "Gentoo", "Alpine", "FreeBSD", "NetBSD", "OpenBSD", "Cygwin",
 )
 
+FALLBACK_CTAN_REPO = "https://mirror.ctan.org/systems/texlive/tlnet"
+
+
+def kill_process_tree(proc: subprocess.Popen[str]) -> None:
+    """Terminate a process and all descendants (Windows .bat launchers spawn child processes)."""
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
 
 def run_cmd(
     cmd: list[str],
     cwd: Path | None = None,
     timeout: int = 120,
 ) -> subprocess.CompletedProcess[str]:
+    proc: subprocess.Popen[str] | None = None
     try:
-        return subprocess.run(
+        proc = subprocess.Popen(
             cmd,
             cwd=str(cwd) if cwd else None,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=timeout,
         )
-    except subprocess.TimeoutExpired as exc:
+        stdout, stderr = proc.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(
+            args=cmd, returncode=proc.returncode, stdout=stdout, stderr=stderr
+        )
+    except subprocess.TimeoutExpired:
+        if proc is not None:
+            kill_process_tree(proc)
+            try:
+                proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
         return subprocess.CompletedProcess(
             args=cmd,
             returncode=1,
@@ -917,18 +950,39 @@ def parse_missing_resource(log_text: str) -> MissingResource | None:
     return candidates[0][1]
 
 
+def combine_output(res: subprocess.CompletedProcess[str]) -> str:
+    """Keep both stdout and stderr so benign stderr warnings never hide stdout errors."""
+    parts = [p.strip() for p in (res.stdout, res.stderr) if p and p.strip()]
+    return "\n".join(parts)
+
+
 def classify_manager_error(stderr: str, stdout: str = "") -> str:
     combined = (stderr + "\n" + stdout).lower()
+    # Local runner failures synthesized by run_cmd() are not package-manager/network errors.
+    if combined.strip().startswith(("command timed out", "os error executing command")):
+        return "other"
+    if any(k in combined for k in (
+        "tlmgr itself needs to be updated",
+        "tlmgr update --self",
+        "update tlmgr itself",
+        "critical updates for tlmgr",
+    )):
+        return "self_update"
     if any(k in combined for k in (
         "permission denied", "not writable", "access is denied",
         "administrator", "cannot create", "cannot write", "elevated",
-        "requires admin", "shared setup",
+        "requires admin", "shared setup", "read-only",
     )):
         return "permission"
     if any(k in combined for k in (
         "older than remote repository", "cross release", "tlpdb version",
     )):
         return "version"
+    if any(k in combined for k in (
+        "cryptographic signature", "verification of checksum",
+        "verify-repo", "pubkey", "gpg",
+    )):
+        return "verification"
     if any(k in combined for k in (
         "cannot contact", "could not resolve", "temporary failure in name resolution",
         "connection refused", "timed out", "network is unreachable", "proxy",
@@ -980,7 +1034,7 @@ def lookup_texlive(
     res = run_cmd(cmd, timeout=60)
     if res.returncode != 0:
         err_kind = classify_manager_error(res.stderr, res.stdout)
-        return LookupResult([], [], err_kind, (res.stderr or res.stdout).strip())
+        return LookupResult([], [], err_kind, combine_output(res))
 
     matched_pkgs: list[str] = []
     current_pkg: str | None = None
@@ -1022,7 +1076,7 @@ def sync_miktex_database(
     res = run_cmd(cmd, timeout=180)
     if res.returncode == 0:
         return True, None, ""
-    detail = (res.stderr or res.stdout).strip()
+    detail = combine_output(res)
     return False, classify_manager_error(res.stderr, res.stdout), detail
 
 
@@ -1114,7 +1168,7 @@ def lookup_miktex_local_db(
     res = run_cmd(cmd, timeout=60)
     if res.returncode != 0:
         err_kind = classify_manager_error(res.stderr, res.stdout)
-        return LookupResult([], [], err_kind, (res.stderr or res.stdout).strip())
+        return LookupResult([], [], err_kind, combine_output(res))
 
     matches: list[str] = []
     already_installed: list[str] = []
@@ -1170,6 +1224,173 @@ def build_install_command(
         cmd.extend(["--repository", repo])
     cmd.append(pkg)
     return cmd
+
+
+def is_texlive_writable(texmf_root: Path | None) -> bool:
+    """Test real write access to TeX Live's tlpkg and texmf-dist directories."""
+    if texmf_root is None or not texmf_root.is_dir():
+        return False
+    targets = [d for d in (texmf_root / "tlpkg", texmf_root / "texmf-dist") if d.is_dir()]
+    if not targets:
+        targets = [texmf_root]
+    for target in targets:
+        try:
+            fd, tmp_name = tempfile.mkstemp(prefix=".resolve_tex_probe_", dir=str(target))
+            os.close(fd)
+            os.unlink(tmp_name)
+        except OSError:
+            return False
+    return True
+
+
+def build_texlive_self_update_cmd(env: TeXEnvironment, repo: str | None) -> list[str]:
+    assert env.manager_path is not None
+    cmd = [str(env.manager_path)]
+    if repo:
+        cmd.extend(["--repository", repo])
+    cmd.extend(["update", "--self"])
+    return cmd
+
+
+def find_mktexlsr(env: TeXEnvironment) -> Path | None:
+    hits = find_in_dirs([env.engine_path.parent, env.raw_engine_path.parent], ["mktexlsr", "texhash"])
+    return hits[0] if hits else None
+
+
+def run_cmds_sequential(
+    cmds: list[list[str]],
+    timeout: int = 300,
+) -> subprocess.CompletedProcess[str]:
+    """Run commands in order, stopping at the first failure and accumulating output."""
+    out_chunks: list[str] = []
+    err_chunks: list[str] = []
+    last_cmd: list[str] = cmds[-1] if cmds else []
+    for cmd in cmds:
+        last_cmd = cmd
+        print(f"[*] Running: {format_cmd(cmd)}")
+        res = run_cmd(cmd, timeout=timeout)
+        if res.stdout.strip():
+            out_chunks.append(res.stdout.strip())
+        if res.stderr.strip():
+            err_chunks.append(res.stderr.strip())
+        if res.returncode != 0:
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=res.returncode,
+                stdout="\n".join(out_chunks),
+                stderr="\n".join(err_chunks),
+            )
+    return subprocess.CompletedProcess(
+        args=last_cmd,
+        returncode=0,
+        stdout="\n".join(out_chunks),
+        stderr="\n".join(err_chunks),
+    )
+
+
+def run_cmds_elevated_windows(
+    cmds: list[list[str]],
+    timeout: int = 300,
+) -> subprocess.CompletedProcess[str]:
+    """Run commands sequentially in a single elevated Windows prompt and capture output + exit code."""
+    if os.name != "nt":
+        return subprocess.CompletedProcess(
+            args=cmds[-1] if cmds else [],
+            returncode=1,
+            stdout="",
+            stderr="Automatic UAC elevation is only supported on Windows.",
+        )
+
+    for cmd in cmds:
+        print(f"[*] Running (elevated): {format_cmd(cmd)}")
+
+    with tempfile.TemporaryDirectory(prefix="resolve_tex_elev_") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        script_path = tmp_path / "run_elevated.cmd"
+        out_path = tmp_path / "output.log"
+        rc_path = tmp_path / "exitcode.txt"
+
+        lines = ["@echo off", "chcp 65001 >nul", "set RC=0"]
+        for cmd in cmds:
+            cmdline = subprocess.list2cmdline(cmd).replace("%", "%%")
+            lines.append(f'call {cmdline} >> "{out_path}" 2>&1')
+            lines.append("set RC=%ERRORLEVEL%")
+            lines.append('if not "%RC%"=="0" goto :done')
+        lines.append(":done")
+        lines.append(f'>"{rc_path}" echo %RC%')
+        lines.append("exit /b %RC%")
+        script_path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+
+        ps_script = str(script_path).replace("'", "''")
+        ps_cmd = [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            f"Start-Process -FilePath '{ps_script}' -Verb RunAs -Wait",
+        ]
+        launch = run_cmd(ps_cmd, timeout=timeout)
+
+        output = out_path.read_text(encoding="utf-8", errors="replace") if out_path.is_file() else ""
+        if not rc_path.is_file():
+            err = combine_output(launch) or "Elevated process did not complete (UAC prompt may have been cancelled)."
+            return subprocess.CompletedProcess(
+                args=cmds[-1] if cmds else ps_cmd,
+                returncode=1,
+                stdout=output,
+                stderr=err,
+            )
+
+        try:
+            rc = int(rc_path.read_text(encoding="utf-8", errors="replace").strip())
+        except ValueError:
+            rc = 1
+
+        return subprocess.CompletedProcess(
+            args=cmds[-1] if cmds else ps_cmd,
+            returncode=rc,
+            stdout=output,
+            stderr="",
+        )
+
+
+def verify_file_installed(env: TeXEnvironment, filename: str) -> tuple[bool | None, str]:
+    """Verify via the engine's sibling kpsewhich that filename actually resolves on disk."""
+    kpse_hits = find_in_dirs([env.engine_path.parent, env.raw_engine_path.parent], ["kpsewhich"])
+    if not kpse_hits:
+        return None, ""
+
+    kpse = str(kpse_hits[0])
+    progname = env.raw_engine_path.stem.lower()
+    for cmd in ([kpse, f"-progname={progname}", filename], [kpse, filename]):
+        res = run_cmd(cmd, timeout=15)
+        lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+        if res.returncode == 0 and lines and Path(lines[0]).exists():
+            return True, lines[0]
+    return False, ""
+
+
+def refresh_filename_db(env: TeXEnvironment, admin: bool, elevate_windows: bool = False) -> bool:
+    """Refresh TeX Live ls-R (mktexlsr) or MiKTeX FNDB."""
+    if env.distro == "texlive":
+        mktexlsr = find_mktexlsr(env)
+        if not mktexlsr:
+            return False
+        cmd = [str(mktexlsr)]
+        if elevate_windows and os.name == "nt" and not is_process_elevated():
+            return run_cmds_elevated_windows([cmd], timeout=120).returncode == 0
+        print(f"[*] Running: {format_cmd(cmd)}")
+        return run_cmd(cmd, timeout=120).returncode == 0
+
+    if env.distro == "miktex" and env.manager_path:
+        cmd = [str(env.manager_path)]
+        if admin:
+            cmd.append("--admin")
+        cmd.extend(["--disable-installer", "fndb", "refresh"])
+        print(f"[*] Running: {format_cmd(cmd)}")
+        return run_cmd(cmd, timeout=120).returncode == 0
+
+    return False
 
 
 def prompt_user_selection(
@@ -1269,6 +1490,11 @@ def handle_manager_error(
     elif err_kind == "version":
         print(f"\n[!] TeX Live release mismatch with repository: {detail}")
         print("    Point --repo to a historic archive matching your TeX Live year, or upgrade TeX Live.")
+    elif err_kind == "self_update":
+        print(f"\n[!] TeX Live requires updating tlmgr itself before installing packages:\n{detail}")
+    elif err_kind == "verification":
+        print(f"\n[!] Repository signature/checksum verification failed:\n{detail}")
+        print(f"    The configured mirror may be out of sync or missing keys. Try passing `--repo {FALLBACK_CTAN_REPO}`.")
     else:
         print(f"\n[!] Package manager operation failed:\n{detail}")
 
@@ -1396,8 +1622,14 @@ def main() -> None:
             print_unresolvable_advice(env, missing, miktex_db_synced)
             sys.exit(2)
 
+        effective_repo = args.repo
         if env.distro == "texlive":
-            lookup = lookup_texlive(env, missing.name, args.repo, args.usermode)
+            lookup = lookup_texlive(env, missing.name, effective_repo, args.usermode)
+            if lookup.error_kind in {"network", "verification"} and effective_repo is None:
+                print(f"[*] Default TeX Live mirror failed ({lookup.error_kind}); "
+                      f"retrying lookup via {FALLBACK_CTAN_REPO}...")
+                effective_repo = FALLBACK_CTAN_REPO
+                lookup = lookup_texlive(env, missing.name, effective_repo, args.usermode)
         elif env.distro == "miktex":
             if not env.manager_path:
                 lookup = LookupResult(
@@ -1479,23 +1711,116 @@ def main() -> None:
             sys.exit(2)
 
         chosen_pkg = prompt_user_selection(
-            env, missing.name, lookup.packages, args.repo, args.usermode, use_admin, args.yes
+            env, missing.name, lookup.packages, effective_repo, args.usermode, use_admin, args.yes
         )
         if not chosen_pkg:
             print("[*] Cancelled by user.")
             sys.exit(2)
 
-        install_cmd = build_install_command(env, chosen_pkg, args.repo, args.usermode, use_admin)
-        print(f"[*] Running: {format_cmd(install_cmd)}")
-        inst_res = run_cmd(install_cmd, timeout=300)
+        use_elevation = (
+            env.distro == "texlive"
+            and not args.usermode
+            and os.name == "nt"
+            and not is_process_elevated()
+            and not is_texlive_writable(env.texmf_root)
+        )
+        need_self_update = False
+        self_update_attempts = 0
+        did_repo_fallback = effective_repo is not None
+        did_fndb_refresh = False
+        installed_ok = False
+        resolved_path = ""
+        inst_res = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="")
+        inst_detail = ""
+        inst_err_kind = "other"
 
-        if inst_res.returncode != 0:
-            err_kind = classify_manager_error(inst_res.stderr, inst_res.stdout)
-            detail = (inst_res.stderr or inst_res.stdout).strip()
-            handle_manager_error(env, missing.name, err_kind, detail)
+        for _ in range(4):
+            install_cmd = build_install_command(env, chosen_pkg, effective_repo, args.usermode, use_admin)
+            batch: list[list[str]] = []
+            if env.distro == "texlive" and need_self_update:
+                batch.append(build_texlive_self_update_cmd(env, effective_repo))
+                self_update_attempts += 1
+            batch.append(install_cmd)
+            if env.distro == "texlive":
+                mktexlsr = find_mktexlsr(env)
+                if mktexlsr and (use_elevation or need_self_update):
+                    batch.append([str(mktexlsr)])
+
+            if use_elevation:
+                print("[*] TeX Live tree requires administrator rights; requesting Windows elevation (UAC)...")
+                inst_res = run_cmds_elevated_windows(batch, timeout=300)
+            else:
+                inst_res = run_cmds_sequential(batch, timeout=300)
+
+            inst_detail = combine_output(inst_res)
+            inst_err_kind = classify_manager_error(inst_res.stderr, inst_res.stdout)
+
+            # Ground-truth check: never trust exit code 0 without verifying via kpsewhich
+            found, resolved_path = verify_file_installed(env, missing.name)
+            if inst_res.returncode == 0 and found is True:
+                installed_ok = True
+                break
+
+            if inst_res.returncode == 0 and found is None and inst_err_kind == "other":
+                installed_ok = True
+                break
+
+            if inst_res.returncode == 0 and found is False and inst_err_kind == "other" and not did_fndb_refresh:
+                did_fndb_refresh = True
+                if refresh_filename_db(env, use_admin, elevate_windows=use_elevation):
+                    found, resolved_path = verify_file_installed(env, missing.name)
+                    if found is True:
+                        installed_ok = True
+                        break
+
+            # Automated recovery 1: tlmgr requires `update --self` (once; a second
+            # self_update means the configured mirror is stale -> fall back to CTAN)
+            if env.distro == "texlive" and inst_err_kind == "self_update" and self_update_attempts < 1:
+                if args.usermode:
+                    break
+                print("[*] tlmgr requires a self-update before installing packages; "
+                      "running `tlmgr update --self` automatically...")
+                need_self_update = True
+                continue
+
+            # Automated recovery 2: Windows permission error -> retry via UAC elevation
+            if (
+                env.distro == "texlive"
+                and inst_err_kind == "permission"
+                and os.name == "nt"
+                and not use_elevation
+                and not is_process_elevated()
+                and not args.usermode
+            ):
+                use_elevation = True
+                continue
+
+            # Automated recovery 3: mirror / pubkey / network / persistent self_update -> CTAN redirector
+            if (
+                env.distro == "texlive"
+                and inst_err_kind in {"network", "verification", "self_update"}
+                and not did_repo_fallback
+            ):
+                print(f"[*] Retrying with official CTAN redirector ({FALLBACK_CTAN_REPO})...")
+                effective_repo = FALLBACK_CTAN_REPO
+                did_repo_fallback = True
+                continue
+
+            break
+
+        if not installed_ok:
+            if inst_res.returncode == 0:
+                print(f"\n[!] '{chosen_pkg}' install exited 0, but '{missing.name}' is still missing from kpsewhich.")
+            if inst_err_kind != "other":
+                handle_manager_error(env, missing.name, inst_err_kind, inst_detail)
+            elif inst_detail:
+                print(f"    Package manager output:\n{inst_detail}")
             sys.exit(2)
 
-        print(f"[+] Installed '{chosen_pkg}'. Retrying compilation...")
+        if resolved_path:
+            print(f"[+] Installed '{chosen_pkg}' (verified: {resolved_path}). Retrying compilation...")
+        else:
+            print(f"[+] Installed '{chosen_pkg}'. Retrying compilation...")
 
     print("[!] Reached maximum retry limit without a clean build.")
     sys.exit(2)

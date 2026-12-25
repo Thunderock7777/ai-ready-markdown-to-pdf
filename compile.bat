@@ -221,7 +221,7 @@ set "PACKAGE_INSTALL_ATTEMPTS=0"
 
 :RUN_XELATEX
 echo --- XeLaTeX pass %PASS% ---
-xelatex -cnf-line=max_print_line=1000 -output-directory="%WORK%" -interaction=nonstopmode -file-line-error "%TEX_OUTPUT%" >nul 2>&1
+xelatex -cnf-line=max_print_line=1000 -output-directory="%WORK%" -interaction=nonstopmode -halt-on-error -file-line-error "%TEX_OUTPUT%" >nul 2>&1
 if errorlevel 1 goto CHECK_MISSING_TEX_PACKAGE
 goto AFTER_PACKAGE_RESOLUTION
 

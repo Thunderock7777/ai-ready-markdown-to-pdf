@@ -314,13 +314,13 @@ For every syllabus sub-topic (and every nested detail listed under it in `[SECTI
 
 ### MANDATORY RESPONSE FORMAT
 
-**Doubt:** \[Clear, exact 1-line restatement of my doubt\]
+**Doubt:** \[\text{Clear, exact 1-line restatement of my doubt}\]
 
-**Direct Answer:** \[Immediate 1–2 sentence verdict, rule, or core reason.\]
+**Direct Answer:** \[\text{Immediate 1–2 sentence verdict, rule, or core reason.}\]
 
 **Why / Proof (Minimal Steps):**
 
-* \[Exact bullet points or math steps that resolve the doubt—cut anything not directly needed.\]
+* \[\text{Exact bullet points or math steps that resolve the doubt—cut anything not directly needed.}\]
 
 ---
 

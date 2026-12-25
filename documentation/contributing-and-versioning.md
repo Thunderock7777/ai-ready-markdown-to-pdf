@@ -587,6 +587,12 @@ Version 1.8.10.5 cycle
   Starting count: 0 / 500
 
 Change ledger
+  2026-12-25 | `config\custom.tex`: `\usepackage[no-math]{fontspec}` stops `fontspec` overwriting math accents at `\begin{document}`, fixing `realhats` and the `\mathbf{\Gamma}`/`\mathbf{\Delta}` missing-character bug; `documentation\SKILL.md` placeholder text wrapped in `\text{}`; `compile.bat` primary XeLaTeX pass adds `-halt-on-error`; `config\resolve_tex.py` adds `kpsewhich` install verification, stdout+stderr combining, `self_update`/`verification` error classes, `tlmgr update --self` + single-prompt UAC elevation + CTAN mirror fallback + `mktexlsr`, local-timeout classification, and Windows process-tree kill on timeout; `verify_uac_caveat.py` live verifier added | source +390 / -30 | 390 / 500 (versioned as 1.8.10.6 PATCH)
+
+Version 1.8.10.6 cycle
+  Starting count: 0 / 500
+
+Change ledger
 
 7. Release readiness
 -------------------

@@ -87,6 +87,7 @@ jobs:
           if (-not (Test-Path (Join-Path $bin 'xelatex.exe'))) {
             Write-Host 'xelatex.exe missing; repairing Windows TeX Live binary packages...'
             & $tlmgr.FullName install --reinstall xetex.windows dvisvgm.windows wintools.windows
+            if ($LASTEXITCODE -ne 0) { throw "tlmgr install failed with exit code $LASTEXITCODE" }
             Get-ChildItem -Path $bin -Filter '*.exe' | Select-Object -ExpandProperty Name
           }
           if (-not (Test-Path (Join-Path $bin 'xelatex.exe'))) { throw "xelatex.exe not found in $bin" }
@@ -104,6 +105,7 @@ jobs:
           python --version
           node --version
           pandoc --version
+          where.exe xelatex
           xelatex --version
           gcc --version
           g++ --version

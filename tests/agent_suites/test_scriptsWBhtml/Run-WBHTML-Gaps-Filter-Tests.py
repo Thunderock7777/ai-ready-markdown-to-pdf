@@ -32,11 +32,13 @@ filter_case(
     checks=[r"WHITEBOARD_HTML_LAYOUT", r"CPP\\_MARKER" if C_HAS_GPP else r"C\+\+ error - this block did not finish"],
 )
 
+C_HAS_JAVAC = shutil.which("javac") is not None
 filter_case(
-    "NG1_java_exec_no_javac", "§14.5 java fence dispatch (toolchain absent)",
+    "NG1_java_exec_no_javac" if not C_HAS_JAVAC else "NG1_java_exec_with_javac",
+    "§14.5 java fence dispatch (toolchain-aware)",
     META + "```java trusted=true\npublic class Main{public static void main(String[] a){System.out.println(\"JAVA_MARKER\");}}\n```\n",
-    "java fence dispatched; javac absent -> error block",
-    checks=[r"WHITEBOARD_HTML_LAYOUT", r"Java error - this block did not finish"],
+    "java fence dispatched; javac present -> OUTPUT marker; javac absent -> error block",
+    checks=[r"WHITEBOARD_HTML_LAYOUT", r"JAVA\\_MARKER" if C_HAS_JAVAC else r"Java error - this block did not finish"],
 )
 
 filter_case(

@@ -19,7 +19,7 @@ def quote(path, start, end, lang):
     return f"**`{path.relative_to(REPO)}` lines {start}-{end}:**\n```{lang}\n{body}\n```"
 
 
-agent_cfg = REPO / "Agent" / "config"
+agent_cfg = REPO / "config"
 append("### Source evidence (line-by-line, from refreshed `Agent\\config` copies)\n")
 append(quote(agent_cfg / "markdown-normalizer.lua", 1443, 1496, "lua"))
 append(quote(agent_cfg / "code-fence-runner.lua", 527, 570, "lua"))

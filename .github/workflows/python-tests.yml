@@ -46,10 +46,14 @@ jobs:
       - name: Install Mermaid CLI (mmdc)
         run: npm install -g @mermaid-js/mermaid-cli@12.2.0
 
-      - name: Set up Pandoc
-        uses: pandoc/actions/setup@v1
-        with:
-          version: "3.11"
+      - name: Set up Pandoc 3.11
+        shell: powershell
+        run: |
+          $zip = Join-Path ${{ runner.temp }} 'pandoc-3.11-windows-x86_64.zip'
+          Invoke-WebRequest 'https://github.com/jgm/pandoc/releases/download/3.11/pandoc-3.11-windows-x86_64.zip' -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath 'C:\pandoc_ci' -Force
+          $bin = Get-ChildItem -Path 'C:\pandoc_ci' -Recurse -Filter 'pandoc.exe' | Select-Object -First 1
+          Write-Output $bin.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Cache TeX Live installation
         id: cache-texlive

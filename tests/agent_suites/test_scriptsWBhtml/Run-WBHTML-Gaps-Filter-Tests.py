@@ -41,12 +41,12 @@ filter_case(
     checks=[r"WHITEBOARD_HTML_LAYOUT", r"JAVA\\_MARKER" if C_HAS_JAVAC else r"Java error - this block did not finish"],
 )
 
+C_HAS_MMDC = shutil.which("mmdc") is not None
 filter_case(
     "NG1_mermaid_exec", "§14.5 mermaid fence under whiteboard_html",
     META + "```mermaid\nflowchart TD\n  A --> B\n```\n",
-    "mermaid rendered via mmdc; image reference lands in HTML-bound .tex",
-    checks=[r"WHITEBOARD_HTML_LAYOUT", r"includegraphics|\.svg"],
-    report_extras=["mmdc is on PATH on this device (verified in A4 suite)."],
+    "mermaid rendered via mmdc when present; graceful error block otherwise",
+    checks=[r"WHITEBOARD_HTML_LAYOUT", r"includegraphics|\.svg" if C_HAS_MMDC else r"Mermaid error - this block did not finish"],
 )
 
 # inline_html_assets missing-asset non-fatal path

@@ -51,12 +51,37 @@ jobs:
         with:
           version: "3.11"
 
-      - name: Set up TeX Live (XeLaTeX)
-        uses: paolobrasolin/setup-texlive-action@v1
+      - name: Cache TeX Live installation
+        id: cache-texlive
+        uses: actions/cache@v4
         with:
-          profile-path: ${{ github.workspace }}/.github/texlive.profile
-          packages-path: ${{ github.workspace }}/.github/texlive.packages
-          cache-enabled: true
+          path: C:\texlive_ci
+          key: texlive-${{ hashFiles('.github/texlive.profile', '.github/texlive.packages') }}
+
+      - name: Install TeX Live (XeLaTeX)
+        if: steps.cache-texlive.outputs.cache-hit != 'true'
+        shell: powershell
+        run: |
+          Set-Location -Path ${{ runner.temp }}
+          Invoke-WebRequest http://mirror.ctan.org/systems/texlive/tlnet/install-tl.zip -OutFile install-tl.zip
+          Expand-Archive -Path install-tl.zip -DestinationPath .
+          Set-Location -Path install-tl-20*
+          $env:TEXLIVE_INSTALL_PREFIX = 'C:\texlive_ci'
+          .\install-tl-windows.bat --portable --profile="${{ github.workspace }}/.github/texlive.profile"
+
+      - name: Add TeX Live binaries to PATH
+        shell: powershell
+        run: |
+          $tlmgr = Get-ChildItem -Path 'C:\texlive_ci\bin\*\tlmgr.bat'
+          $platform = Invoke-Expression "$tlmgr -print-platform"
+          Write-Output "C:\texlive_ci\bin\$platform" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install TeX Live packages
+        if: steps.cache-texlive.outputs.cache-hit != 'true'
+        shell: powershell
+        run: |
+          [array] $packages = (Select-String -Pattern '^(\s*#.*)?$' -NotMatch "${{ github.workspace }}/.github/texlive.packages").Line
+          tlmgr install $($packages -join " ")
 
       - name: Verify tools are on PATH
         run: |

@@ -63,42 +63,38 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\texlive_ci
-          key: texlive-v2-${{ hashFiles('.github/texlive.profile', '.github/texlive.packages') }}
-          restore-keys: texlive-v2-
+          key: texlive-v3-${{ hashFiles('.github/texlive.profile', '.github/texlive.packages') }}
 
       - name: Install TeX Live (XeLaTeX)
-        if: steps.cache-texlive.outputs.cache-hit != 'true'
         shell: powershell
         run: |
-          Set-Location -Path ${{ runner.temp }}
-          Invoke-WebRequest http://mirror.ctan.org/systems/texlive/tlnet/install-tl.zip -OutFile install-tl.zip
-          Expand-Archive -Path install-tl.zip -DestinationPath .
-          Set-Location -Path install-tl-20*
-          $env:TEXLIVE_INSTALL_PREFIX = 'C:\texlive_ci'
-          .\install-tl-windows.bat --portable --profile="${{ github.workspace }}/.github/texlive.profile"
-
-      - name: Add TeX Live binaries to PATH
-        shell: powershell
-        run: |
-          $tlmgr = Get-ChildItem -Path 'C:\texlive_ci\bin\*\tlmgr.bat' | Select-Object -First 1
-          if (-not $tlmgr) { throw 'tlmgr.bat not found in C:\texlive_ci\bin' }
+          $tlmgr = Get-ChildItem -Path 'C:\texlive_ci\bin\*\tlmgr.bat' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $tlmgr) {
+            Set-Location -Path ${{ runner.temp }}
+            Invoke-WebRequest http://mirror.ctan.org/systems/texlive/tlnet/install-tl.zip -OutFile install-tl.zip
+            Expand-Archive -Path install-tl.zip -DestinationPath .
+            Set-Location -Path install-tl-20*
+            $env:TEXLIVE_INSTALL_PREFIX = 'C:\texlive_ci'
+            .\install-tl-windows.bat --portable --profile="${{ github.workspace }}/.github/texlive.profile"
+            $tlmgr = Get-ChildItem -Path 'C:\texlive_ci\bin\*\tlmgr.bat' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $tlmgr) { throw 'TeX Live install did not produce C:\texlive_ci\bin\*\tlmgr.bat' }
+          }
           $platform = (& $tlmgr.FullName -print-platform).Trim()
           $bin = "C:\texlive_ci\bin\$platform"
-          if (-not (Test-Path (Join-Path $bin 'xelatex.exe'))) {
-            Write-Host 'xelatex.exe missing; repairing Windows TeX Live binary packages...'
-            & $tlmgr.FullName install --reinstall xetex.windows dvisvgm.windows wintools.windows
-            if ($LASTEXITCODE -ne 0) { throw "tlmgr install failed with exit code $LASTEXITCODE" }
-            Get-ChildItem -Path $bin -Filter '*.exe' | Select-Object -ExpandProperty Name
-          }
-          if (-not (Test-Path (Join-Path $bin 'xelatex.exe'))) { throw "xelatex.exe not found in $bin" }
-          [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$bin`r`n")
 
-      - name: Install TeX Live packages
-        if: steps.cache-texlive.outputs.cache-hit != 'true'
-        shell: powershell
-        run: |
           [array] $packages = (Select-String -Pattern '^(\s*#.*)?$' -NotMatch "${{ github.workspace }}/.github/texlive.packages").Line
-          tlmgr install $($packages -join " ")
+          & $tlmgr.FullName install $($packages -join " ")
+          if ($LASTEXITCODE -ne 0) { throw "tlmgr install failed with exit code $LASTEXITCODE" }
+
+          if (-not (Test-Path (Join-Path $bin 'xelatex.exe'))) {
+            & $tlmgr.FullName install --reinstall xetex.windows dvisvgm.windows wintools.windows
+            if ($LASTEXITCODE -ne 0) { throw "tlmgr binary reinstall failed with exit code $LASTEXITCODE" }
+          }
+          if (-not (Test-Path (Join-Path $bin 'xelatex.exe'))) {
+            Get-ChildItem -Path $bin -Filter '*.exe' | Select-Object -ExpandProperty Name
+            throw "xelatex.exe not found in $bin"
+          }
+          [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$bin`r`n")
 
       - name: Verify tools are on PATH
         run: |

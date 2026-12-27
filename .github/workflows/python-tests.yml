@@ -63,7 +63,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\texlive_ci
-          key: texlive-${{ hashFiles('.github/texlive.profile', '.github/texlive.packages') }}
+          key: texlive-v2-${{ hashFiles('.github/texlive.profile', '.github/texlive.packages') }}
+          restore-keys: texlive-v2-
 
       - name: Install TeX Live (XeLaTeX)
         if: steps.cache-texlive.outputs.cache-hit != 'true'

@@ -1,7 +1,9 @@
 # Derived from setup.bat MIKTEX_PKGS and config/custom.tex \usepackage lines
 xetex
+xetex.windows
 latex-bin
 dvisvgm
+dvisvgm.windows
 wintools.windows
 geometry
 fancyhdr

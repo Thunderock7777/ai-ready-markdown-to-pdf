@@ -1,5 +1,7 @@
 # Markdown to PDF
 
+[![Python Tests](https://github.com/Thunderock7777/ai-ready-markdown-to-pdf/actions/workflows/python-tests.yml/badge.svg)](https://github.com/Thunderock7777/ai-ready-markdown-to-pdf/actions/workflows/python-tests.yml)
+
 A Windows workflow for turning Markdown or plain-text notes into a PDF with
 Pandoc, XeLaTeX, and two Pandoc Lua filters (markdown-normalizer then
 code-fence-runner; other Lua scripts handle error recovery and HTML branches).
@@ -146,6 +148,20 @@ The compiler creates `md2pdf_cache/` beside `compile.bat`. It is safe to remove 
 - **Python packages are not installed by this workflow.** Install third-party packages imported by your Python blocks into the interpreter used by `py` before compiling. For example, Matplotlib is needed only for code that imports it: `py -m pip install matplotlib`.
 
 For LaTeX packages, use MiKTeX with automatic package installation enabled or a full TeX Live installation. When XeLaTeX reports a missing package file, the workflow can offer installation through the distribution's package manager. See [tex-package-resolution.md](documentation/tex-package-resolution.md) for details and limits, and [installation-and-usage.md](documentation/installation-and-usage.md) for setup and troubleshooting.
+
+### Verified toolchain versions
+
+The CI workflow validates the following versions on `windows-latest`:
+
+| Component | Minimum | Verified in CI |
+|---|---|---|
+| Windows | Windows 11 | `windows-latest` |
+| Python | 3.10+ | 3.12 |
+| Pandoc | Lua-filter support | 3.11 (Lua 5.4) |
+| XeLaTeX | MiKTeX or TeX Live | TeX Live (CI-installed) |
+| Node.js | LTS (optional, for `whiteboard_html` graph/Tree View) | 24 |
+| Mermaid CLI (`mmdc`) | optional, for `mermaid` fences | 12.2.0 |
+| GCC / G++ / JDK | optional, for C/C++/Java fences | MinGW-w64 GCC / Temurin JDK 21 |
 
 ## Automated Setup (Recommended)
 
@@ -313,6 +329,17 @@ The companion fixture also tests combining two inputs in order:
 ```
 
 The expected markers and verification steps are documented in the regression fixture.
+
+### Automated test suites
+
+Run the portable tests locally from the repo root:
+
+```powershell
+py -m unittest discover -s tests -v
+py tests\agent_suites\run_suites.py --mode fast
+```
+
+`--mode fast` runs the filter-only and pure-Python suites (~40 s). The full Agent-derived PDF/HTML suites are available with `py tests\agent_suites\run_suites.py --mode full`, or in CI via **Actions → Python Tests → Run workflow**. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 To test all supported code fences (Python, C, C++, Java, LaTeX, YAML, etc.), compile the test suite:
 

@@ -8,7 +8,34 @@ on:
   workflow_dispatch:
 
 jobs:
-  test:
+  unit-fast:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Pandoc 3.11
+        shell: powershell
+        run: |
+          $zip = Join-Path ${{ runner.temp }} 'pandoc-3.11-windows-x86_64.zip'
+          Invoke-WebRequest 'https://github.com/jgm/pandoc/releases/download/3.11/pandoc-3.11-windows-x86_64.zip' -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath 'C:\pandoc_ci' -Force
+          $bin = Get-ChildItem -Path 'C:\pandoc_ci' -Recurse -Filter 'pandoc.exe' | Select-Object -First 1
+          [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$($bin.DirectoryName)`r`n")
+
+      - name: Run Python unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Run portable Agent suites (fast)
+        run: python tests/agent_suites/run_suites.py --mode fast
+
+  integration:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -109,12 +136,5 @@ jobs:
           javac -version
           mmdc --version
 
-      - name: Run Python unit tests
-        run: python -m unittest discover -s tests -v
-
-      - name: Run portable Agent suites (fast)
-        run: python tests/agent_suites/run_suites.py --mode fast
-
-      - name: Run portable Agent suites (full, manual dispatch only)
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+      - name: Run portable Agent suites (full)
         run: python tests/agent_suites/run_suites.py --mode full

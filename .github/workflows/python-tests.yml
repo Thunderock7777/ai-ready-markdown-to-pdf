@@ -70,5 +70,12 @@ jobs:
           javac -version
           mmdc --version
 
-      - name: Run Python tests
+      - name: Run Python unit tests
         run: python -m unittest discover -s tests -v
+
+      - name: Run portable Agent suites (fast)
+        run: python tests/agent_suites/run_suites.py --mode fast
+
+      - name: Run portable Agent suites (full, manual dispatch only)
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: python tests/agent_suites/run_suites.py --mode full

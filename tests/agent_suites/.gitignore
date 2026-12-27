@@ -1,0 +1,4 @@
+_scratch/
+*.md
+*.pyc
+__pycache__/

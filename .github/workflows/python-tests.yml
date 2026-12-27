@@ -31,7 +31,10 @@ jobs:
           install: mingw-w64-x86_64-gcc
 
       - name: Add MinGW-w64 bin to PATH
-        run: echo "${{ steps.msys2.outputs.msys2-location }}/mingw64/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        shell: powershell
+        run: |
+          $bin = "${{ steps.msys2.outputs.msys2-location }}\mingw64\bin"
+          [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$bin`r`n")
 
       - name: Set up Java (JDK 21)
         uses: actions/setup-java@v4
@@ -53,7 +56,7 @@ jobs:
           Invoke-WebRequest 'https://github.com/jgm/pandoc/releases/download/3.11/pandoc-3.11-windows-x86_64.zip' -OutFile $zip
           Expand-Archive -Path $zip -DestinationPath 'C:\pandoc_ci' -Force
           $bin = Get-ChildItem -Path 'C:\pandoc_ci' -Recurse -Filter 'pandoc.exe' | Select-Object -First 1
-          Write-Output $bin.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$($bin.DirectoryName)`r`n")
 
       - name: Cache TeX Live installation
         id: cache-texlive
@@ -76,9 +79,12 @@ jobs:
       - name: Add TeX Live binaries to PATH
         shell: powershell
         run: |
-          $tlmgr = Get-ChildItem -Path 'C:\texlive_ci\bin\*\tlmgr.bat'
-          $platform = Invoke-Expression "$tlmgr -print-platform"
-          Write-Output "C:\texlive_ci\bin\$platform" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $tlmgr = Get-ChildItem -Path 'C:\texlive_ci\bin\*\tlmgr.bat' | Select-Object -First 1
+          if (-not $tlmgr) { throw 'tlmgr.bat not found in C:\texlive_ci\bin' }
+          $platform = (& $tlmgr.FullName -print-platform).Trim()
+          $bin = "C:\texlive_ci\bin\$platform"
+          if (-not (Test-Path (Join-Path $bin 'xelatex.exe'))) { throw "xelatex.exe not found in $bin" }
+          [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$bin`r`n")
 
       - name: Install TeX Live packages
         if: steps.cache-texlive.outputs.cache-hit != 'true'

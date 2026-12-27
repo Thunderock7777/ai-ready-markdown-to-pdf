@@ -84,6 +84,11 @@ jobs:
           if (-not $tlmgr) { throw 'tlmgr.bat not found in C:\texlive_ci\bin' }
           $platform = (& $tlmgr.FullName -print-platform).Trim()
           $bin = "C:\texlive_ci\bin\$platform"
+          if (-not (Test-Path (Join-Path $bin 'xelatex.exe'))) {
+            Write-Host 'xelatex.exe missing; repairing Windows TeX Live binary packages...'
+            & $tlmgr.FullName install --reinstall xetex.windows dvisvgm.windows wintools.windows
+            Get-ChildItem -Path $bin -Filter '*.exe' | Select-Object -ExpandProperty Name
+          }
           if (-not (Test-Path (Join-Path $bin 'xelatex.exe'))) { throw "xelatex.exe not found in $bin" }
           [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$bin`r`n")
 

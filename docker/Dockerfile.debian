@@ -29,6 +29,7 @@ ARG TL_PACKAGES="mathtools newunicodechar placeins pgfplots"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
+    PUPPETEER_SKIP_DOWNLOAD=true \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
 
@@ -36,19 +37,32 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # python3(+matplotlib) -> python fences & fingerprint probes
 # gcc/g++             -> C/C++ fences (binaries execute from MD2PDF_CACHE)
 # default-jdk-headless-> java fences (javac present => the 4.2 probe path)
-# nodejs/npm+chromium -> mermaid fences via the mmdc wrapper below
+# chromium            -> mermaid fences via the mmdc wrapper below
+#                         (node/npm come from the NodeSource layer next --
+#                          NOT bookworm's node 18, see below)
 # fonts-*             -> custom.tex font chains (DejaVu mono for box-drawing,
 #                         Noto CJK for the chinese-simplified babel path)
 # dvisvgm             -> tex-to-html-preprocessor whiteboard SVG conversion
+# curl                -> needed by the NodeSource setup script
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl \
       python3 python3-matplotlib \
       gcc g++ libc6-dev \
       default-jdk-headless \
-      nodejs npm chromium \
+      chromium \
       fonts-dejavu-core fonts-freefont-ttf fonts-noto-core fonts-noto-cjk \
       dvisvgm \
     && rm -rf /var/lib/apt/lists/*
+
+# ---- 1b. Node.js 22 LTS via NodeSource --------------------------------------
+# bookworm ships node 18, but current mermaid-cli's tree (puppeteer-core 25,
+# @puppeteer/browsers 3.x, marked 16, yargs 18) requires node >=20/22.12 --
+# on 18 npm only WARNS (EBADENGINE, observed live 2026-12-29) and the produced
+# mmdc is runtime-broken. NodeSource 22.x keeps the image honest.
+RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/* \
+    && node -v && npm -v
 
 # ---- 2. The exact TeX Live 2026 packages custom.tex needs beyond base -----
 # `update --self` is MANDATORY: the base image's tlmgr is stale (TL rev 79639
@@ -62,7 +76,7 @@ RUN tlmgr update --self && tlmgr install ${TL_PACKAGES}
 # bin and injects -p /etc/md2pdf/puppeteer-config.json (--no-sandbox etc.),
 # which headless Chromium REQUIRES in containers (report 4.14/X.3).
 RUN mkdir -p /opt/mermaid /etc/md2pdf \
-    && npm --prefix /opt/mermaid install --no-audit --no-fund @mermaid-js/mermaid-cli \
+    && npm --prefix /opt/mermaid install --no-audit --no-fund --loglevel=http @mermaid-js/mermaid-cli \
     && CHROME_BIN="$(command -v chromium || command -v chromium-browser)" \
     && printf '{\n  "executablePath": "%s",\n  "args": ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]\n}\n' "$CHROME_BIN" \
        > /etc/md2pdf/puppeteer-config.json \

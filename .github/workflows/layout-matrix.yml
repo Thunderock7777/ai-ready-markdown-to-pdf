@@ -83,7 +83,15 @@ jobs:
           ARG BASE_IMAGE
           FROM ${BASE_IMAGE}
           ENTRYPOINT []
+          # test_case2.md's latex_unv fence hoists
+          # `\usepackage[detect-all]{siunitx}` UNGUARDED into the preamble;
+          # custom.tex guards siunitx with \IfFileExists so the shared GHCR
+          # toolchain images omit it (and check-tex-deps.sh skips guards).
+          # Install it in THIS matrix's thin image (no GHCR rebuild race),
+          # then lock /repo down as usual. `update --self` is mandatory:
+          # the base image's tlmgr is stale and refuses installs until then.
           USER root
+          RUN tlmgr update --self && tlmgr install siunitx
           COPY --chown=0:0 . /repo
           RUN chmod -R a-w,a+rX /repo
           USER 1000:1000
@@ -199,10 +207,12 @@ jobs:
               echo "::error::TeX file missing after tlmgr install: $f"; exit 1; }
           done
 
-      - name: Set up Python venv with matplotlib and warm its font cache
+      - name: Set up Python venv (matplotlib + scipy) and warm font cache
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install matplotlib
+          # scipy is imported by the physics/quantum fences in test_case4/5;
+          # matplotlib is needed by PY_TEMPLATE's figure-capture import.
+          .venv/bin/pip install matplotlib scipy
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
           # GITHUB_PATH applies to LATER steps only -- call the venv binary
           # directly here (bare `python3` would be the system python without
@@ -210,6 +220,8 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/mplconfig"
           MPLCONFIGDIR="${RUNNER_TEMP}/mplconfig" .venv/bin/python -c "import matplotlib.font_manager"
           echo "MPLCONFIGDIR=${RUNNER_TEMP}/mplconfig" >> "$GITHUB_ENV"
+          # mermaid fence in test_case9 calls mmdc (MERMAID_CLI default).
+          npm install -g @mermaid-js/mermaid-cli
 
       - name: Run layout matrix (native macOS)
         run: |
@@ -241,11 +253,19 @@ jobs:
           Invoke-WebRequest -Uri "https://github.com/jgm/pandoc/releases/download/3.11/pandoc-3.11-windows-x86_64.zip" -OutFile pandoc.zip
           Expand-Archive pandoc.zip -DestinationPath C:\pandoc
           "$((Get-ChildItem C:\pandoc -Directory)[0].FullName)" | Out-File -FilePath $env:GITHUB_PATH -Append
-          py -3 -m pip install matplotlib
+          # scipy is imported by the physics/quantum fences in test_case4/5;
+          # matplotlib is needed by PY_TEMPLATE's figure-capture import.
+          py -3 -m pip install matplotlib scipy
+          # mermaid fence in test_case9 calls mmdc.cmd (code-fence-runner's
+          # Windows MERMAID_CLI default); global npm install puts it on PATH.
+          npm install -g @mermaid-js/mermaid-cli
 
       - name: Install TinyTeX (full prebuilt TeX Live, adds tlmgr to PATH)
         uses: r-lib/actions/setup-tinytex@v2
         env:
+          # "TinyTeX" = full prebuilt bundle per setup-tinytex README; the
+          # explicit tlmgr list below fills every package custom.tex / the
+          # layout fixtures need, and fmtutil-sys --all builds the formats.
           TINYTEX_INSTALLER: TinyTeX
 
       - name: Install TeX packages required by custom.tex and all 5 layouts
@@ -272,6 +292,10 @@ jobs:
             "collection-fontsrecommended"
           )
           tlmgr install @pkgs
+          # Rebuild TeX formats after installing/updating packages: a stale or
+          # missing xelatex.fmt makes xelatex exit immediately without writing
+          # a .log (the 6a242a9 Windows failure signature).
+          fmtutil-sys --all
 
       - name: Run layout matrix (native Windows, TinyTeX)
         shell: pwsh

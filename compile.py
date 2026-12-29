@@ -86,14 +86,16 @@ def fail(msg: str) -> None:
 
 
 def run_quiet(cmd, cwd, env):
-    """Run a command with console output suppressed; return CompletedProcess.
+    """Run a command with console output CAPTURED (not echoed); return CompletedProcess.
 
     Used for xelatex/texlua-preprocessor: their consoles are noisy and their
-    real diagnostics live in the .log file / stderr of the caller, which the
-    test suite captures from THIS process's stream.
+    real diagnostics live in the .log file. Capturing rather than DEVNULL lets
+    xelatex_to_pdf surface a startup failure (e.g. a missing/unbuilt
+    xelatex.fmt, which exits before writing any .log) instead of an empty tail.
     """
     return subprocess.run(cmd, cwd=str(cwd), env=env,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, errors="replace")
 
 
 def xelatex_to_pdf(tex_out: Path, stem: str, work: Path, out_dir: Path,
@@ -129,11 +131,18 @@ def xelatex_to_pdf(tex_out: Path, stem: str, work: Path, out_dir: Path,
             # Surface the actionable tail of the log, then abort (no resolver/
             # annotator recovery in this launcher -- see module docstring SCOPE).
             tail = "\n".join(log_text.splitlines()[-40:])
+            if not log_text:
+                # xelatex died BEFORE writing a .log (missing format / broken TeX
+                # tree / missing executable). Its captured console is the only
+                # evidence -- never fail with an empty diagnostic tail.
+                console = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
+                tail = console[-2000:] or "(no .log and no console output)"
             # Preserve the FULL log next to the deliverables: the temp work dir
             # is wiped in `finally`, and the suite's snip() cuts the missing-file
             # line from the CI log -- without this the exact TeX gap (e.g. the
             # 2026-12-29 BasicTeX "tikzfill.image.sty not found") is unrecoverable.
-            (out_dir / (stem + ".log")).write_text(log_text, encoding="utf-8", errors="replace")
+            (out_dir / (stem + ".log")).write_text(
+                log_text or tail, encoding="utf-8", errors="replace")
             fail(f"xelatex pass {p} failed (exit {r.returncode}):\n{tail}")
         if not pdf.exists() and p == 3:
             fail("xelatex produced no PDF")

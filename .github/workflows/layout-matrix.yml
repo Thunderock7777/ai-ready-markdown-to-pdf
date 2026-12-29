@@ -297,7 +297,13 @@ jobs:
             # \newfontfamily\RegressionSans{Noto Sans}; collection-fonts-
             # recommended does NOT include it (the 467044b macOS fontspec
             # failure), and Windows Server has no system Noto Sans.
-            "collection-fontsrecommended", "noto"
+            # `dejavu` supplies DejaVu Sans Mono, the FIRST entry in
+            # custom.tex:213's monospace chain. Without it Windows TinyTeX
+            # falls through to C:/Windows/fonts/CascadiaMono.ttf (a variable
+            # font): XeTeX emits TTC index 196608 and xdvipdfmx aborts with
+            # "Invalid TTC index (not TTC font)" / "Invalid font: -1 (N)"
+            # (proven by xdvipdfmx -vv on the 15 Windows PDF failures).
+            "collection-fontsrecommended", "noto", "dejavu"
           )
           tlmgr install @pkgs
           # Rebuild TeX formats after installing/updating packages: a stale or

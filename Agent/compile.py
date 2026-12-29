@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""compile.py -- cross-platform launcher for the Agent config pipeline.
+
+WHY THIS FILE EXISTS
+--------------------
+compile.bat is cmd.exe-only. The OS-independence work (Agent/os-independence-
+config-lua-report.md, section 4.14/X.2) requires the same pipeline to run on
+Linux/macOS/Windows from one entry point, and the CI suite
+(Agent/tests/verify_os_independence.py, driven by .github/workflows/test-os.yml)
+uses it on every check. This launcher mirrors the parts of compile.bat the
+suite needs; it is deliberately NOT a full compile.bat clone (see SCOPE).
+
+PIPELINE (mirrors compile.bat stage-for-stage)
+----------------------------------------------
+    pandoc (+ markdown-normalizer, code-fence-runner) -> .tex -> xelatex -> .pdf
+    whiteboard_html layout (marker in .tex, see custom.tex:91-93):
+        .tex -> texlua tex-to-html-preprocessor -> .tex   (SVG conversion)
+        -> pandoc -f latex -t html5 (+ html-collapsible-boxes) -> .html
+
+SCOPE -- deliberately out (batch-only UX / recovery features, documented so
+nobody mistakes their absence for a bug):
+  * interactive confirmation prompts -- this launcher is non-interactive;
+    MD2PDF_CONFIRM_* default to "0" (override with --confirm 1). Rationale:
+    code-fence-runner.lua prompts via io.read on cache misses when confirm
+    != 0, which would hang any CI job.
+  * package-resolution retries (resolve_tex.py) and the error-annotator
+    recovery loop -- compile.bat:222-298. Tests don't trigger missing
+    packages; a real cross-platform driver can add this later.
+  * the markmap graph payload (Tree View) node step -- compile.bat:375-394.
+    html-collapsible-boxes.lua skips the bundle gracefully when
+    MD2PDF_GRAPH_JSON is unset (report section 8).
+  * pause / color / multi-input PDF naming niceties.
+
+ENVIRONMENT CONTRACT (same invariants compile.bat establishes)
+--------------------------------------------------------------
+  * process working directory = first input's directory (compile.bat:160
+    `cd /d "%INPUT_DIR%"`) -- the Lua filters resolve relative assets and
+    side-effect paths against it;
+  * MD2PDF_WORKING_DIR = the CANONICAL (symlink-resolved) input directory --
+    report finding 4.9: PY_TEMPLATE hashes os.path.realpath(getcwd()) while
+    the Lua cache hash uses the raw env string; on macOS (/var -> /private/var)
+    or symlinked dirs the two must not diverge, so we resolve here;
+  * MD2PDF_CACHE is passed through if already set; when unset we leave it
+    UNSET so the filters exercise their own fallback order (report 4.7:
+    XDG_CACHE_HOME -> HOME/.cache -> TMPDIR -> /tmp, never pollute the notes
+    folder). The preprocessor still needs a directory argument, so it gets
+    <Agent>/md2pdf_cache;
+  * compiler env overrides (PYTHON, C_COMPILER, ...) are intentionally NOT
+    set here, so the filters' own defaults are exercised (check 1 depends on
+    PYTHON being absent).
+
+Exit codes: 0 = success, 1 = failure (mirrors compile.bat's contract).
+"""
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+# Path derivation: this file lives in <repo>/Agent/, so REPO is the Agent root
+# and CONFIG is the PATCHED filter set under test (never root's config/).
+REPO = Path(__file__).resolve().parent          # .../Agent
+CONFIG = REPO / "config"
+
+# Every config file the pipeline touches; missing ones abort early with a
+# clear message instead of a confusing pandoc/texlua error mid-run.
+REQUIRED_CONFIG = (
+    "custom.tex",                     # LaTeX template (pandoc --template)
+    "markdown-normalizer.lua",        # filter 1 of the pandoc chain
+    "code-fence-runner.lua",          # filter 2: fence execution/rendering
+    "html-collapsible-boxes.lua",     # HTML-path filter (latex -> html5)
+    "tex-to-html-preprocessor.lua",   # whiteboard SVG conversion (texlua)
+    "latex.css",                      # embedded stylesheet for non-CDN HTML
+)
+
+
+def fail(msg: str) -> None:
+    """Print an error and exit 1 (compile.bat's failure contract)."""
+    print(f"[compile.py] ERROR: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def run_quiet(cmd, cwd, env):
+    """Run a command with console output suppressed; return CompletedProcess.
+
+    Used for xelatex/texlua-preprocessor: their consoles are noisy and their
+    real diagnostics live in the .log file / stderr of the caller, which the
+    test suite captures from THIS process's stream.
+    """
+    return subprocess.run(cmd, cwd=str(cwd), env=env,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def xelatex_to_pdf(tex_out: Path, stem: str, work: Path, out_dir: Path,
+                   cwd: Path, env: dict) -> Path:
+    """compile.bat's xelatex loop (:222-256), simplified but faithful.
+
+    Pass policy:
+      * at least 2 passes when the document contains \\begin{marginbox}
+        (compile.bat:249-255 reruns for marginbox layout convergence);
+      * otherwise 1 pass, extended while the log says "Rerun to get" /
+        "Label(s) may have changed" (compile.bat:244-248);
+      * hard stop after 3 passes (compile.bat caps at PASS>=3).
+    -cnf-line=max_print_line=1000 is NOT optional: error-annotator.lua
+    rejoins log lines at exactly 1000 columns (report section 6).
+    On failure we dump the last 40 log lines -- the same triage window
+    AGENTS.md mandates for compile.bat failures.
+    """
+    log = work / (stem + ".log")            # xelatex writes <stem>.log into -output-directory
+    pdf = work / (stem + ".pdf")
+    tex_text = tex_out.read_text(encoding="utf-8", errors="replace")
+    min_passes = 2 if "\\begin{marginbox}" in tex_text else 1
+    for p in range(1, 4):
+        r = run_quiet([
+            "xelatex", "-cnf-line=max_print_line=1000",
+            f"-output-directory={work}",    # all build artifacts stay in the temp dir
+            "-interaction=nonstopmode",     # never block on prompts
+            "-halt-on-error",               # fail fast on the first TeX error
+            "-file-line-error",             # log lines greppable by the annotator/tests
+            str(tex_out),
+        ], cwd, env)
+        log_text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+        if r.returncode != 0:
+            # Surface the actionable tail of the log, then abort (no resolver/
+            # annotator recovery in this launcher -- see module docstring SCOPE).
+            tail = "\n".join(log_text.splitlines()[-40:])
+            fail(f"xelatex pass {p} failed (exit {r.returncode}):\n{tail}")
+        if not pdf.exists() and p == 3:
+            fail("xelatex produced no PDF")
+        # Rerun markers: LaTeX asks for another pass when labels/TOC moved.
+        rerun = ("Rerun to get" in log_text) or ("Label(s) may have changed" in log_text)
+        if p < min_passes or (rerun and p < 3):
+            continue
+        break
+    # copy2 (not move): the work dir is wiped in `finally`; the deliverable
+    # must survive it. compile.bat does the same (copy /Y at :348).
+    dest = out_dir / (stem + ".pdf")
+    shutil.copy2(pdf, dest)
+    return dest
+
+
+def whiteboard_html(tex_out: Path, stem: str, work: Path, out_dir: Path,
+                    cwd: Path, env: dict, cache_dir: Path) -> Path:
+    """compile.bat's :CREATE_HTML section (:356-407), without the node step.
+
+    Stage 1 -- tex-to-html-preprocessor.lua (texlua): converts rendered LaTeX
+    fence bodies / tikzpicture / htmlsvg blocks into cached SVGs via
+    XeLaTeX -no-pdf + dvisvgm (report 9.1 is the >nul leak this exercises).
+    Non-fatal on failure: compile.bat falls back to copying the .tex
+    (:365-367), so a broken snippet degrades to un-converted HTML instead of
+    killing the build. The SVG cache lives in `cache_dir` (arg[3]).
+    Stage 2 -- pandoc latex -> html5 with html-collapsible-boxes.lua, which
+    reads MD2PDF_CONFIG_DIR (set in main) to embed wb-viewer.js.
+    CDN vs embedded branch mirrors compile.bat:395-399: the "%% HTML_ASSETS:
+    cdn" marker (written by the template when html-assets: cdn) selects the
+    mathjax-CDN-only build; otherwise resources + latex.css are embedded.
+    The markmap graph payload step (compile.bat:375-394) is skipped on
+    purpose -- see module docstring SCOPE.
+    """
+    html_tex = work / (stem + "_html.tex")
+    pre = CONFIG / "tex-to-html-preprocessor.lua"
+    if pre.exists():
+        # Non-fatal on failure: compile.bat falls back to copying the .tex.
+        run_quiet(["texlua", str(pre), str(tex_out), str(html_tex), str(cache_dir)], cwd, env)
+    if not html_tex.exists():
+        shutil.copy2(tex_out, html_tex)     # compile.bat:365-367 fallback
+
+    tex_text = tex_out.read_text(encoding="utf-8", errors="replace")
+    cdn = "%% HTML_ASSETS: cdn" in tex_text  # compile.bat:369-370 marker probe
+    html_out = out_dir / (stem + ".html")
+    cmd = [
+        "pandoc", str(html_tex), "-f", "latex", "-t", "html5",
+        # Same MathJax URL as compile.bat:396/:398 (both branches use it).
+        "--mathjax=https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg-full.js",
+        "--standalone",
+        "--lua-filter", str(CONFIG / "html-collapsible-boxes.lua"),
+        "-o", str(html_out),
+    ]
+    if not cdn:
+        # Embedded build: inline everything so the HTML works offline
+        # (compile.bat:398 --embed-resources --css=latex.css).
+        cmd[4:4] = ["--embed-resources", "--css", str(CONFIG / "latex.css")]
+    r = subprocess.run(cmd, cwd=str(cwd), env=env)
+    if r.returncode != 0 or not html_out.exists():
+        fail("HTML creation failed")
+    return html_out
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Cross-platform compile.py for the Agent pipeline.")
+    ap.add_argument("inputs", nargs="+", help="one or more .md/.txt files")
+    ap.add_argument("--out-dir", default=None,
+                    help="directory for generated .pdf/.html (default: next to the first input)")
+    ap.add_argument("--confirm", default="0", choices=("0", "1"),
+                    help="MD2PDF_CONFIRM_* value (default 0: non-interactive)")
+    ap.add_argument("--no-render", action="store_true",
+                    help="run pandoc only (executes code fences, writes the .tex); "
+                         "skip xelatex/HTML -- used by the OS-independence test suite")
+    ap.add_argument("--keep-work", action="store_true",
+                    help="keep the temporary work directory for inspection")
+    args = ap.parse_args()
+
+    # ---- input validation (compile.bat :92-159, minus the pause/color UX) ----
+    first = Path(args.inputs[0]).resolve()
+    if not first.is_file():
+        fail(f"input file does not exist: {first}")
+    for name in REQUIRED_CONFIG:
+        if not (CONFIG / name).is_file():
+            fail(f"config\\{name} not found")
+    if shutil.which("pandoc") is None:
+        fail("pandoc not found on PATH")
+
+    out_dir = Path(args.out_dir).resolve() if args.out_dir else first.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Temporary work dir: mirrors compile.bat's %TEMP%\md2pdf_<rand> (:79).
+    # All intermediates (.tex/.log/.pdf/.xdv) live here and die in `finally`,
+    # so a failed run never litters the notes folder.
+    work = Path(tempfile.mkdtemp(prefix="md2pdf_"))
+    try:
+        env = os.environ.copy()
+        # Template path: code-fence-runner.lua:1149 reads it for the
+        # template-package/definition checks (compile.bat:32-33 equivalent).
+        env["MD2PDF_TEMPLATE_PATH"] = str(CONFIG / "custom.tex")
+        cache = env.get("MD2PDF_CACHE")
+        if cache:
+            # Caller-supplied cache: create it recursively (the preprocessor's
+            # own mkdir is recursive too now -- report 9.2 -- but pandoc's
+            # filter wants the dir to exist before make_directory runs).
+            Path(cache).mkdir(parents=True, exist_ok=True)
+        else:
+            # Leave MD2PDF_CACHE unset so the filters exercise their own
+            # fallback order (report 4.7); the preprocessor still needs a
+            # directory argument, so point it at the Agent cache.
+            cache = str(REPO / "md2pdf_cache")
+        # Canonical (symlink-resolved) input dir: keeps the Lua cache hash and
+        # PY_TEMPLATE's os.path.realpath(os.getcwd()) in agreement (report 4.9).
+        env["MD2PDF_WORKING_DIR"] = str(first.parent.resolve())
+        # Non-interactive default: "0" everywhere so cache misses never prompt.
+        # compile.bat's interactive UX sets these to 1 (compile.bat:179-183).
+        for suffix in ("EXEC", "PYTHON", "C", "CPP", "JAVA"):
+            env[f"MD2PDF_CONFIRM_{suffix}"] = args.confirm
+        # html-collapsible-boxes.lua:92 reads this to locate wb-viewer.js when
+        # PANDOC_SCRIPT_FILE is bare/relative (compile.bat:371 equivalent).
+        env["MD2PDF_CONFIG_DIR"] = str(CONFIG)
+
+        # cwd = first input's directory -- compile.bat:160 `cd /d "%INPUT_DIR%"`.
+        # The filters resolve relative image/asset/side-effect paths against it.
+        cwd = first.parent
+        pandoc_inputs = [str(Path(p).resolve()) for p in args.inputs]
+        tex_out = work / (first.stem + ".tex")
+        # Flag string mirrors compile.bat:185 exactly: yaml_metadata_block is
+        # DISABLED (the normalizer handles ```yaml metadata fences itself),
+        # simple_tables and raw_tex are disabled per the product decision.
+        r = subprocess.run(
+            ["pandoc", *pandoc_inputs,
+             "-f", "markdown-yaml_metadata_block-simple_tables-raw_tex",
+             "--lua-filter", str(CONFIG / "markdown-normalizer.lua"),
+             "--lua-filter", str(CONFIG / "code-fence-runner.lua"),
+             "--wrap=none", "--template", str(CONFIG / "custom.tex"),
+             "-o", str(tex_out)],
+            cwd=str(cwd), env=env)
+        if r.returncode != 0 or not tex_out.exists():
+            fail("pandoc failed")
+
+        if args.no_render:
+            # Test-suite mode: the fences already EXECUTED inside pandoc (the
+            # Lua filters run there), and the .tex carries their rendered
+            # output -- everything checks 1-5/9 need to assert. Deliver the
+            # .tex and skip the TeX toolchain entirely.
+            dest = out_dir / (first.stem + ".tex")
+            shutil.copy2(tex_out, dest)
+            print(f"TEX   : {dest}")
+            return
+
+        # Whiteboard detection: custom.tex:91-93 emits "% WHITEBOARD_HTML_LAYOUT"
+        # only inside $if(whiteboard_layout)$/$if(whiteboard_html)$, which the
+        # template variables (derived from the ```yaml page-layout metadata)
+        # set. compile.bat probes the same marker with findstr (:198-200).
+        tex_text = tex_out.read_text(encoding="utf-8", errors="replace")
+        if "WHITEBOARD_HTML_LAYOUT" in tex_text:
+            if shutil.which("texlua") is None or shutil.which("xelatex") is None:
+                fail("whiteboard_html layout requires texlua and xelatex on PATH")
+            html_out = whiteboard_html(tex_out, first.stem, work, out_dir, cwd, env, Path(cache))
+            print(f"HTML  : {html_out}")
+        else:
+            if shutil.which("xelatex") is None:
+                fail("xelatex not found on PATH")
+            pdf_out = xelatex_to_pdf(tex_out, first.stem, work, out_dir, cwd, env)
+            print(f"PDF   : {pdf_out}")
+    finally:
+        # Always clean the temp work dir (compile.bat:410/:433 rmdir both
+        # paths); --keep-work exists for CI failure triage.
+        if args.keep_work:
+            print(f"[compile.py] work dir kept: {work}")
+        else:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

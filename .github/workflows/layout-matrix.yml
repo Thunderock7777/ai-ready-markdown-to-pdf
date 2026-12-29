@@ -1,11 +1,11 @@
 # ============================================================================
 # Page-Layout Matrix -- test-os-independence branch
 #
-# Compiles every tests/cases/test_caseN.md (8 renamed copies of the clean files
+# Compiles every tests/cases/test_caseN.md (9 renamed copies of the clean files
 # from Agent\txt_md; see tests/cases/manifest.json) under all 5 page-layout
 # variants from Agent/page-layouts.txt + the empty/A4 default:
 #     a4 | presentation | whiteboard | whiteboard_html_cdn | whiteboard_html_offline
-# on 4 OS targets = 8 x 5 x 4 = 160 compiles, orchestrated by
+# on 4 OS targets = 9 x 5 x 4 = 180 compiles, orchestrated by
 # tests/run_layout_matrix.py (which writes report.json / summary.txt per OS).
 #
 # Linux Debian & Alpine reuse the hardened COPY-only no-mounts sandbox and the
@@ -17,12 +17,19 @@
 # property in test-os.yml is left unchanged -- this is its own workflow.
 # ============================================================================
 
-name: Page-Layout Matrix (8 cases x 5 layouts x 4 OS)
+name: Page-Layout Matrix (9 cases x 5 layouts x 4 OS)
 
 on:
   workflow_dispatch:
   push:
     branches: [test-os-independence]
+
+# Cancel superseded matrix runs when a newer commit is pushed (prevents stale
+# runs like d303b9b -- which lacked the committed test_case*.md inputs -- from
+# lingering on the Actions page and confusing the results).
+concurrency:
+  group: page-layout-matrix-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -197,8 +204,11 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install matplotlib
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          # GITHUB_PATH applies to LATER steps only -- call the venv binary
+          # directly here (bare `python3` would be the system python without
+          # matplotlib and fail the warm-up).
           mkdir -p "${RUNNER_TEMP}/mplconfig"
-          MPLCONFIGDIR="${RUNNER_TEMP}/mplconfig" python3 -c "import matplotlib.font_manager"
+          MPLCONFIGDIR="${RUNNER_TEMP}/mplconfig" .venv/bin/python -c "import matplotlib.font_manager"
           echo "MPLCONFIGDIR=${RUNNER_TEMP}/mplconfig" >> "$GITHUB_ENV"
 
       - name: Run layout matrix (native macOS)

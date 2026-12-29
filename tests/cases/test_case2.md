@@ -329,7 +329,7 @@ except ImportError as exc:
 `run=new` asks for confirmation and runs the simulation again on each build,
 then refreshes the cache with the new graph and output:
 
-```{.python run=new}
+```{.python run=new trusted=true}
 try:
     import numpy as np
     import matplotlib.pyplot as plt
@@ -348,7 +348,7 @@ except ImportError as exc:
 `run=false` does not execute Python and produces no graph; it leaves the source
 visible as a code listing:
 
-```{.python run=false}
+```{.python run=false trusted=true}
 import matplotlib.pyplot as plt
 
 plt.plot([1, 2, 3], [4, 5, 6])
@@ -383,13 +383,13 @@ run=true does not bypass the cache. run=new asks for confirmation and forces
 this block to execute again for this build, then refreshes the cache entry for
 a later ordinary build:
 
-```{.python run=new show=false}
+```{.python run=new show=false trusted=true}
 print("This run=new block is deliberately fresh on every build of this fixture.")
 ```
 
 cache=false is the alternate cache-bypass option and also asks every time:
 
-```{.python cache=false show=false}
+```{.python cache=false show=false trusted=true}
 print("This cache=false block also executes on every build.")
 ```
 
@@ -417,7 +417,7 @@ print("Explicit input dependency bytes:", Path("filter-feature-regression.md").s
 run=false does not execute this recognized Python fence; it remains a normal
 code listing. The print statement is source text, not expected output:
 
-```{.python run=false}
+```{.python run=false trusted=true}
 print("This must not execute because run=false is set.")
 ```
 
@@ -425,13 +425,13 @@ The next block is an intentional, controlled failure. The traceback should be
 reported to the console and shown as an error block; the overall document
 should still compile:
 
-```{.python run=new show=false}
+```{.python run=new show=false trusted=true}
 raise RuntimeError("Expected regression demonstration: visible Python error is non-fatal to the PDF build.")
 ```
 
 error=false keeps the failure on the console but hides its error block:
 
-```{.python run=new show=false error=false}
+```{.python run=new show=false error=false trusted=true}
 raise RuntimeError("Expected regression demonstration: error=false hides this block.")
 ```
 
@@ -439,7 +439,7 @@ Matplotlib is optional. When installed, this block saves a figure and the
 runner captures it for the PDF. Without Matplotlib, it reports a skip and the
 rest of the document continues:
 
-```{.python run=new show=false}
+```{.python run=new show=false trusted=true}
 try:
     import matplotlib.pyplot as plt
 except ImportError:
@@ -472,7 +472,7 @@ print("Restored/read value:", Path("FILTER_FEATURE_REGRESSION.generated.csv").re
 The final cleanup block runs every time, including on a later build after the
 first block's cache has restored the generated file:
 
-```{.python run=new show=false}
+```{.python run=new show=false trusted=true}
 from pathlib import Path
 
 Path("FILTER_FEATURE_REGRESSION.generated.csv").unlink(missing_ok=True)

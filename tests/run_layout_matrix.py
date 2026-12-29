@@ -3,7 +3,7 @@
 
 Provenance / inputs
 -------------------
-  * tests/cases/test_case1.md .. test_case8.md are renamed copies of the 8 clean
+  * tests/cases/test_case1.md .. test_case9.md are renamed copies of the 9 clean
     files from Agent\\txt_md; tests/cases/manifest.json maps each test_caseN.md
     back to its original filename. (Surrogate-only files were removed first.)
   * The five layout prefixes come from Agent/page-layouts.txt (deduping the
@@ -33,7 +33,7 @@ Design notes
     Python fence from being killed mid-scan (the 1939db2 failure).
   * Outputs live under <out-dir>/<layout>/test_caseN.{pdf,html} plus a compact
     report.json / summary.txt. The generated documents are NOT uploaded as
-    artifacts (8 cases x 5 layouts x 4 OS = 160 full PDFs/HTMLs would be
+    artifacts (9 cases x 5 layouts x 4 OS = 180 full PDFs/HTMLs would be
     hundreds of MB); the report records rc, output path and byte size for
     every compile, and stderr tails for failures.
 
@@ -70,10 +70,6 @@ LAYOUTS = {
     "whiteboard_html_offline": (
         "```yaml\npage-layout: whiteboard_html\nhtml-assets: offline\n```\n\n", ".html"),
 }
-
-# Default number of case files (test_case1.md .. test_case8.md).
-DEFAULT_CASES = 8
-
 
 def warm_matplotlib():
     """Build matplotlib's font cache ONCE, outside any 30s fence watchdog.

@@ -304,23 +304,6 @@ jobs:
           # missing xelatex.fmt makes xelatex exit immediately without writing
           # a .log (the 6a242a9 Windows failure signature).
           fmtutil-sys --all
-          # custom.tex:231 uses \IfFontExistsTF{Kalpurush} for the Bengali
-          # \babelfont chain. On Windows TinyTeX this resolves to a bogus TeX
-          # font entry with NO real font file -> XeTeX emits a `Kalpurush`
-          # \fontdef, then xdvipdfmx runs `mktextfm Kalpurush`, cannot find
-          # Kalpurush.mf, and dies with `Invalid font: -1` on 5 of 9 cases
-          # (even though no document contains Bengali text). Install the real
-          # OFL Kalpurush TTF into texmf-local so fontspec gets an embeddable
-          # TrueType font, then refresh the filename DB and font maps.
-          $kalDir = "$env:APPDATA\TinyTeX\texmf-local\fonts\truetype\kalpurush"
-          New-Item -ItemType Directory -Force -Path $kalDir | Out-Null
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/potasiyam/Kalpurush/master/release/Kalpurush0.258ship.ttf" `
-            -OutFile "$kalDir\Kalpurush.ttf"
-          mktexlsr
-          # Refresh font maps after installing font packages (incl. `noto` +
-          # Kalpurush): stale maps can make xdvipdfmx return "Error 1 (driver
-          # return code) generating output" even when typesetting succeeded.
-          updmap-sys
 
       - name: Run layout matrix (native Windows, TinyTeX)
         shell: pwsh

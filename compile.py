@@ -183,6 +183,20 @@ def xelatex_to_pdf(tex_out: Path, stem: str, work: Path, out_dir: Path,
                 # generating output" (the 6185f1c Windows failure). Appending
                 # the console tail makes the real driver error visible.
                 tail += "\n--- xelatex console (tail) ---\n" + console[-1500:]
+            # xdvipdfmx -vv on the surviving .xdv prints the EXACT font file it
+            # was embedding when it died ("Invalid font: -1 (N)" gives only an
+            # opaque .xdv font slot). Run it once on failure so the real culprit
+            # (e.g. a variable CascadiaMono.ttf or a Windows system font) is
+            # named in the report instead of guessed from adjacent kpathsea
+            # probe noise. -o keeps any output inside the temp work dir.
+            xdv = work / (stem + ".xdv")
+            if xdv.is_file() and shutil.which("xdvipdfmx"):
+                dv = subprocess.run(
+                    ["xdvipdfmx", "-vv", "-o", str(work / (stem + "_diag.pdf")),
+                     str(xdv)], cwd=str(cwd), env=env,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, errors="replace")
+                tail += "\n--- xdvipdfmx -vv (tail) ---\n" + (dv.stdout or "")[-2000:]
             # Preserve the FULL log next to the deliverables: the temp work dir
             # is wiped in `finally`, and the suite's snip() cuts the missing-file
             # line from the CI log -- without this the exact TeX gap (e.g. the

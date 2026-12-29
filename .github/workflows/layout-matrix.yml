@@ -304,6 +304,10 @@ jobs:
           # missing xelatex.fmt makes xelatex exit immediately without writing
           # a .log (the 6a242a9 Windows failure signature).
           fmtutil-sys --all
+          # Refresh font maps after installing font packages (incl. `noto`):
+          # stale maps can make xdvipdfmx return "Error 1 (driver return code)
+          # generating output" even when XeLaTeX typesetting succeeded.
+          updmap-sys
 
       - name: Run layout matrix (native Windows, TinyTeX)
         shell: pwsh

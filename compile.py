@@ -171,12 +171,18 @@ def xelatex_to_pdf(tex_out: Path, stem: str, work: Path, out_dir: Path,
             # Surface the actionable tail of the log, then abort (no resolver/
             # annotator recovery in this launcher -- see module docstring SCOPE).
             tail = "\n".join(log_text.splitlines()[-40:])
+            console = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
             if not log_text:
                 # xelatex died BEFORE writing a .log (missing format / broken TeX
                 # tree / missing executable). Its captured console is the only
                 # evidence -- never fail with an empty diagnostic tail.
-                console = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
                 tail = console[-2000:] or "(no .log and no console output)"
+            elif console:
+                # xdvipdfmx / driver errors frequently go to the console rather
+                # than the .log: TeX only prints "Error 1 (driver return code)
+                # generating output" (the 6185f1c Windows failure). Appending
+                # the console tail makes the real driver error visible.
+                tail += "\n--- xelatex console (tail) ---\n" + console[-1500:]
             # Preserve the FULL log next to the deliverables: the temp work dir
             # is wiped in `finally`, and the suite's snip() cuts the missing-file
             # line from the CI log -- without this the exact TeX gap (e.g. the

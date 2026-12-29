@@ -129,6 +129,11 @@ def xelatex_to_pdf(tex_out: Path, stem: str, work: Path, out_dir: Path,
             # Surface the actionable tail of the log, then abort (no resolver/
             # annotator recovery in this launcher -- see module docstring SCOPE).
             tail = "\n".join(log_text.splitlines()[-40:])
+            # Preserve the FULL log next to the deliverables: the temp work dir
+            # is wiped in `finally`, and the suite's snip() cuts the missing-file
+            # line from the CI log -- without this the exact TeX gap (e.g. the
+            # 2026-12-29 BasicTeX "tikzfill.image.sty not found") is unrecoverable.
+            (out_dir / (stem + ".log")).write_text(log_text, encoding="utf-8", errors="replace")
             fail(f"xelatex pass {p} failed (exit {r.returncode}):\n{tail}")
         if not pdf.exists() and p == 3:
             fail("xelatex produced no PDF")

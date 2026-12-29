@@ -249,11 +249,39 @@ jobs:
           # BasicTeX lacks them (same empirics as the Linux images).
           # circuitikz pulls in pgf/tikz for check 8's TikZ fence; dvisvgm
           # converts snippets to SVG for the whiteboard HTML path.
+          #
+          # 2026-12-29 macOS run 1939db2 root causes (check3/6/7 XeLaTeX abort,
+          # "l.23 ^^M / cannot \read from terminal in nonstop modes"), each
+          # traced in the local TL2026 tcolorbox 6.10.0 bundle (runner: 6.11.0):
+          #   tikzfill -- tcbskins.code.tex (the `skins` library, loaded by
+          #     \usepackage[most]{tcolorbox}) does \RequirePackage{tikzfill.image}
+          #     right after its LPPL header -- line 23 in 6.11.0. tlmgr's
+          #     tcolorbox deps do NOT pull tikzfill, so BasicTeX lacks it and
+          #     XeLaTeX dies on the file-not-found prompt in nonstopmode. The
+          #     full TL2026 Linux images have it -- hence Linux-green/macOS-red.
+          #   pdfcol   -- [most] = many+...; many = raster,skins,BREAKABLE,...
+          #     so tcbbreakable.code.tex:22 \RequirePackage{pdfcol} is the very
+          #     next require after skins; obscure package, not a tcolorbox dep.
+          #   hyperref, bookmark -- custom.tex:876/878 \usepackage them UNGUARDED
+          #     (after the crash point, so never yet exercised on BasicTeX);
+          #     no-op "already installed" if BasicTeX happens to carry them.
+          # NOT added (evidence says unneeded): environ (tcolorbox.sty:26 core
+          # -- the failed run got PAST it, so BasicTeX has it), incgraph (only
+          # inside the lazy \tcbEXTERNALIZE def), marginnote/refcount (only in
+          # the `documentation` library -- in `all`, NOT in `[most]`),
+          # listingsutf8 (ships inside the already-installed listings package).
           sudo /Library/TeX/texbin/tlmgr install \
             tcolorbox physics pgfplots siunitx cancel mhchem chemfig \
             circuitikz listings enumitem adjustbox booktabs multirow \
             footnotehyper newunicodechar xurl fvextra dvisvgm \
-            mathtools placeins collection-fontsrecommended
+            mathtools placeins tikzfill pdfcol hyperref bookmark \
+            collection-fontsrecommended
+          # Gate: the four just-added files MUST resolve, or fail this step with
+          # the named file instead of a mysterious suite failure later.
+          for f in tikzfill.image.sty pdfcol.sty hyperref.sty bookmark.sty; do
+            /Library/TeX/texbin/kpsewhich "$f" >/dev/null || {
+              echo "::error::TeX file missing after tlmgr install: $f"; exit 1; }
+          done
 
       - name: Set up Python venv with matplotlib
         run: |
@@ -263,8 +291,36 @@ jobs:
           # (PYTHON unset -> filter default python3) resolve through PATH
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
+      - name: Warm up Matplotlib font cache (pre-suite)
+        # PY_TEMPLATE (config/code-fence-runner.lua ~line 507) imports
+        # matplotlib in EVERY Python fence for figure capture. On a fresh
+        # macOS runner the FIRST import builds the font cache by scanning the
+        # system fonts -- minutes, far over the 30s fence watchdog, so every
+        # fence was killed mid-scan (check1/check2 failed; the check3/check6
+        # fences died too) and the killed process never persisted
+        # fontlist-*.json, so every later fence re-scanned and timed out.
+        # Build the cache ONCE here and pin MPLCONFIGDIR so every suite
+        # subprocess chain (suite -> compile.py -> pandoc -> Lua os.execute ->
+        # fence python) reuses the warm cache instead of rebuilding.
+        # macOS-only: the Linux sandbox images ship no matplotlib (the
+        # guarded import fails fast there) and Windows measured fine.
+        run: |
+          mkdir -p "${RUNNER_TEMP}/mplconfig"
+          MPLCONFIGDIR="${RUNNER_TEMP}/mplconfig" python3 -c "import matplotlib.font_manager"
+          echo "MPLCONFIGDIR=${RUNNER_TEMP}/mplconfig" >> "$GITHUB_ENV"
+
       - name: Run OS-independence test suite (native macOS)
         run: python3 tests/verify_os_independence.py --out-dir artifacts/macos
+
+      - name: Show XeLaTeX errors on failure (diagnostic)
+        if: failure()
+        run: |
+          # compile.py now preserves the FULL xelatex .log next to the .tex/.pdf
+          # on failure (the temp work dir is wiped in `finally` otherwise). The
+          # suite's snip() cuts the missing-file line out of the CI log, so print
+          # the actionable lines here -- a TeX gap then names its exact file
+          # (e.g. "File `tikzfill.image.sty' not found") without an artifact pull.
+          grep -rn -B2 -A4 -e '^!' -e 'not found' artifacts/macos/ --include='*.log' || true
 
       - name: Upload outputs
         if: always()

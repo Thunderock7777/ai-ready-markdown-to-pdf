@@ -72,6 +72,15 @@ jobs:
             echo "::warning::GHCR image not found -- building locally"
             docker build -f "docker/Dockerfile.${{ matrix.variant }}" -t "$IMG" .
           }
+          # Race guard: docker/** edits (siunitx in TL_PACKAGES) auto-trigger
+          # build-toolchain.yml on the same push, so the matrix may pull the
+          # PREVIOUS GHCR image before the rebuild finishes. Verify siunitx is
+          # baked in (--entrypoint "" because pandoc/extra sets ENTRYPOINT
+          # ["pandoc"]); if absent, build the updated Dockerfile locally.
+          if ! docker run --rm --entrypoint "" "$IMG" kpsewhich siunitx.sty >/dev/null 2>&1; then
+            echo "::warning::Pulled GHCR image lacks siunitx -- rebuilding locally"
+            docker build -f "docker/Dockerfile.${{ matrix.variant }}" -t "$IMG" .
+          fi
           echo "TOOLCHAIN_IMAGE=$IMG" >> "$GITHUB_ENV"
 
       - name: Build thin copy-mode test image (read-only /repo)
@@ -79,19 +88,14 @@ jobs:
           # COPY-only sandbox: zero -v host mounts for /repo. pandoc/extra
           # bases set ENTRYPOINT ["pandoc"], so ENTRYPOINT [] is mandatory or
           # `docker run ... python3 /repo/tests/...` invokes pandoc instead.
+          # siunitx (for test_case2's hoisted unguarded \usepackage) is baked
+          # into the GHCR toolchain images via ARG TL_PACKAGES -- no per-run
+          # tlmgr (the 6185f1c Debian run hit a 618s mirrors.mit.edu timeout).
           cat << 'EOF' > /tmp/Dockerfile.run
           ARG BASE_IMAGE
           FROM ${BASE_IMAGE}
           ENTRYPOINT []
-          # test_case2.md's latex_unv fence hoists
-          # `\usepackage[detect-all]{siunitx}` UNGUARDED into the preamble;
-          # custom.tex guards siunitx with \IfFileExists so the shared GHCR
-          # toolchain images omit it (and check-tex-deps.sh skips guards).
-          # Install it in THIS matrix's thin image (no GHCR rebuild race),
-          # then lock /repo down as usual. `update --self` is mandatory:
-          # the base image's tlmgr is stale and refuses installs until then.
           USER root
-          RUN tlmgr update --self && tlmgr install siunitx
           COPY --chown=0:0 . /repo
           RUN chmod -R a-w,a+rX /repo
           USER 1000:1000

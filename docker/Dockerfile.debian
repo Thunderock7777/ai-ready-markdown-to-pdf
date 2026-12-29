@@ -24,8 +24,12 @@
 FROM pandoc/extra:3.11-debian
 
 # The empirically-missing TL2026 packages (repro kpsewhich probe, 2026-12-29).
+# `siunitx` added for the 9-case layout matrix: test_case2.md's latex_unv fence
+# hoists `\usepackage[detect-all]{siunitx}` UNGUARDED into the preamble, while
+# custom.tex guards it with \IfFileExists so check-tex-deps.sh skips it. Baking
+# it into the toolchain image avoids per-run tlmgr mirror flakiness.
 # Keep in sync with what check-tex-deps.sh reports if custom.tex changes.
-ARG TL_PACKAGES="mathtools newunicodechar placeins pgfplots"
+ARG TL_PACKAGES="mathtools newunicodechar placeins pgfplots siunitx"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \

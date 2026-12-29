@@ -18,8 +18,9 @@
 # ============================================================================
 FROM pandoc/extra:3.14-alpine
 
-# Same empirical TL package list as the debian variant (repro 2026-12-29).
-ARG TL_PACKAGES="mathtools newunicodechar placeins pgfplots"
+# Same empirical TL package list as the debian variant (repro 2026-12-29);
+# siunitx added for test_case2.md's unguarded hoisted \usepackage[detect-all].
+ARG TL_PACKAGES="mathtools newunicodechar placeins pgfplots siunitx"
 
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
     LANG=C.UTF-8 \

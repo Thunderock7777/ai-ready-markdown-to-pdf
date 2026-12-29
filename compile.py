@@ -25,8 +25,12 @@ nobody mistakes their absence for a bug):
     code-fence-runner.lua prompts via io.read on cache misses when confirm
     != 0, which would hang any CI job.
   * package-resolution retries (resolve_tex.py) and the error-annotator
-    recovery loop -- compile.bat:222-298. Tests don't trigger missing
-    packages; a real cross-platform driver can add this later.
+    recovery loop -- compile.bat:222-298. REMOVED COMPLETELY from this branch
+    (config/resolve_tex.py is deleted here; main keeps its own copy). On a
+    missing TeX package/font this launcher terminates immediately with an
+    explicit notification naming the missing resource -- never silent
+    degradation and never an auto-install attempt (which is impossible in
+    the --network none, read-only sandbox anyway).
   * the markmap graph payload (Tree View) node step -- compile.bat:375-394.
     html-collapsible-boxes.lua skips the bundle gracefully when
     MD2PDF_GRAPH_JSON is unset (report section 8).
@@ -55,11 +59,47 @@ Exit codes: 0 = success, 1 = failure (mirrors compile.bat's contract).
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+def long_win_path(p: Path) -> Path:
+    """Expand Windows 8.3 short components (e.g. RUNNER~1) in the temp work dir.
+
+    GitHub Actions sets TEMP to an 8.3 path on windows-latest, so
+    tempfile.mkdtemp() returns e.g. C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\md2pdf_*.
+    XeTeX interprets `~` in its input filename argument as a special character
+    and truncates the path there ("! I can't find file `C:/Users/RUNNER'.",
+    <*> C:/Users/RUNNER~ / 1/AppData/... -- the 467044b Windows CI failure).
+    GetLongPathNameW restores the full path; no extra dependency (ctypes is
+    stdlib). Non-Windows hosts return the path unchanged.
+    """
+    if os.name != "nt":
+        return p
+    import ctypes
+    buf = ctypes.create_unicode_buffer(32768)
+    try:
+        n = ctypes.windll.kernel32.GetLongPathNameW(str(p), buf, len(buf))
+    except (AttributeError, OSError):
+        return p
+    return Path(buf.value) if 0 < n < len(buf) else p
+
+
+# Honest missing-resource detector for the xelatex failure path (see SCOPE).
+# Matches the two common fatal forms: a missing .sty/.code.tex/.def file and a
+# fontspec font that cannot be found. No auto-install follows -- the message
+# names the resource so the toolchain image or TeX distribution can be fixed.
+MISSING_TEX_RE = re.compile(
+    r"! LaTeX Error: File `([^']+)' not found"
+    # fontspec's real error is MULTI-LINE ("Package fontspec Error: \n
+    # (fontspec) The font \"Noto Sans\" cannot be found" -- the 467044b
+    # macOS failure), so match across the wrapped lines too.
+    r"|Package fontspec Error:\s*\(fontspec\)\s*The font \"([^\"]+)\" cannot be found"
+    r"|! Package fontspec Error: The font \"([^\"]+)\" cannot be found"
+)
 
 # Path derivation: this file sits at the repo root of the test-os-independence
 # branch, so REPO is the repo root and CONFIG (config/) holds the PATCHED
@@ -143,7 +183,21 @@ def xelatex_to_pdf(tex_out: Path, stem: str, work: Path, out_dir: Path,
             # 2026-12-29 BasicTeX "tikzfill.image.sty not found") is unrecoverable.
             (out_dir / (stem + ".log")).write_text(
                 log_text or tail, encoding="utf-8", errors="replace")
-            fail(f"xelatex pass {p} failed (exit {r.returncode}):\n{tail}")
+            # Honest notification: name the exact missing TeX resource and state
+            # plainly that no auto-resolution will be attempted. This branch has
+            # no resolve_tex.py by design, so the fix belongs in the toolchain
+            # image / TeX distribution, not in a retry loop.
+            miss = MISSING_TEX_RE.search(log_text or tail)
+            notice = ""
+            if miss:
+                resource = next(g for g in miss.groups() if g)
+                notice = (
+                    f"[compile.py] MISSING TEX RESOURCE: {resource} -- "
+                    "no automatic package resolution on this branch; install the "
+                    "owning TeX package/font in the toolchain image or distribution "
+                    "and re-run.\n"
+                )
+            fail(notice + f"xelatex pass {p} failed (exit {r.returncode}):\n{tail}")
         if not pdf.exists() and p == 3:
             fail("xelatex produced no PDF")
         # Rerun markers: LaTeX asks for another pass when labels/TOC moved.
@@ -235,7 +289,7 @@ def main() -> None:
     # Temporary work dir: mirrors compile.bat's %TEMP%\md2pdf_<rand> (:79).
     # All intermediates (.tex/.log/.pdf/.xdv) live here and die in `finally`,
     # so a failed run never litters the notes folder.
-    work = Path(tempfile.mkdtemp(prefix="md2pdf_"))
+    work = long_win_path(Path(tempfile.mkdtemp(prefix="md2pdf_")))
     try:
         env = os.environ.copy()
         # Template path: code-fence-runner.lua:1149 reads it for the

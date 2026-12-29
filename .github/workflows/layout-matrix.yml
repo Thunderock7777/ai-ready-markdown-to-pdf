@@ -201,7 +201,7 @@ jobs:
             circuitikz listings enumitem adjustbox booktabs multirow \
             footnotehyper newunicodechar xurl fvextra dvisvgm \
             mathtools placeins tikzfill pdfcol hyperref bookmark \
-            collection-fontsrecommended
+            collection-fontsrecommended noto
           for f in tikzfill.image.sty pdfcol.sty hyperref.sty bookmark.sty; do
             /Library/TeX/texbin/kpsewhich "$f" >/dev/null || {
               echo "::error::TeX file missing after tlmgr install: $f"; exit 1; }
@@ -289,7 +289,11 @@ jobs:
             "booktabs", "multirow", "footnotehyper", "newunicodechar",
             "xurl", "fvextra", "algorithm", "algpseudocode", "subcaption",
             "zref", "pgfplotstable", "tikz-cd", "dvisvgm",
-            "collection-fontsrecommended"
+            # `noto` supplies the Noto Sans font requested by test_case2's
+            # \newfontfamily\RegressionSans{Noto Sans}; collection-fonts-
+            # recommended does NOT include it (the 467044b macOS fontspec
+            # failure), and Windows Server has no system Noto Sans.
+            "collection-fontsrecommended", "noto"
           )
           tlmgr install @pkgs
           # Rebuild TeX formats after installing/updating packages: a stale or

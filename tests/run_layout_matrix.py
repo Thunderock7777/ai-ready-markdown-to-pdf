@@ -178,6 +178,14 @@ def main():
             expected = case_out / f"test_case{num}{expected_suffix}"
             size = expected.stat().st_size if expected.is_file() else 0
             ok = rc == 0 and size > 0
+            # Surface compile.py's honest missing-resource notification (or the
+            # first TeX `!` error line) in the CI log itself: the last 400 chars
+            # of a XeLaTeX failure are just the memory dump, which previously
+            # hid the real cause (e.g. "File `siunitx.sty' not found").
+            notice = next((ln.strip() for ln in err.splitlines()
+                           if ln.startswith("[compile.py] MISSING TEX RESOURCE:")), "")
+            bang = notice or next((ln.strip() for ln in err.splitlines()
+                                   if ln.startswith("! ")), "")
             results.append({
                 "case": src.name, "layout": layout, "ok": ok, "rc": rc,
                 "expected_output": expected.name, "bytes": size,
@@ -186,7 +194,7 @@ def main():
             })
             print(f"[{'PASS' if ok else 'FAIL'}] {src.name} / {layout} "
                   f"rc={rc} {expected.name}={size}B {dt:.1f}s"
-                  + ("" if ok else f" err={err[-400:]}"), flush=True)
+                  + ("" if ok else f" err={bang or err[-400:]}"), flush=True)
 
     passed = sum(1 for x in results if x["ok"])
     failed = len(results) - passed

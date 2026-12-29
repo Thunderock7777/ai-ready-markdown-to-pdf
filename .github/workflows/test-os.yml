@@ -76,7 +76,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Pull toolchain image (fallback: local build on first push)
+      - name: "Pull toolchain image (fallback: local build on first push)"
         run: |
           IMG="ghcr.io/${{ github.repository_owner }}/md2pdf-toolchain-${{ matrix.variant }}:latest"
           docker pull "$IMG" || {

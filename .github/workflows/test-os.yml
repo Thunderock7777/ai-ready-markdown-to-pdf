@@ -179,7 +179,17 @@ jobs:
   # PATH -- the same trap as report X.6's VS Code finding).
   # --------------------------------------------------------------------------
   macos:
-    runs-on: macos-latest
+    # Pin to the Intel pool: `macos-latest` currently maps to macos-26 (arm64),
+    # whose severe capacity shortage caused GitHub to auto-cancel this job
+    # after ~15 min BEFORE any step started ("not acquired by Runner of type
+    # hosted", 0 steps) on run 52498170668. macos-15-intel draws from a less
+    # congested pool; timeout-minutes would NOT help (its timer only starts
+    # after a runner is acquired). If the Intel pool still cannot acquire a
+    # host, retry ONLY this job -- `gh run rerun <RUN_ID> --job <JOB_ID>` --
+    # rather than re-running the whole workflow. No arm64-specific deps here
+    # (Homebrew/BasicTeX/openjdk@17/Python venv work on Intel macOS), and BSD
+    # `timeout` is still absent, so the watchdog tier is still exercised.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 

@@ -186,20 +186,63 @@ jobs:
     # congested pool; timeout-minutes would NOT help (its timer only starts
     # after a runner is acquired). If the Intel pool still cannot acquire a
     # host, retry ONLY this job -- `gh run rerun <RUN_ID> --job <JOB_ID>` --
-    # rather than re-running the whole workflow. No arm64-specific deps here
-    # (Homebrew/BasicTeX/openjdk@17/Python venv work on Intel macOS), and BSD
-    # `timeout` is still absent, so the watchdog tier is still exercised.
+    # rather than re-running the whole workflow.
+    #
+    # ZERO Homebrew FORMULAE on this runner: macos-15-intel has no Intel
+    # bottles for pandoc's tree (openssl@4, cmake, python@3.15, ghc,
+    # cabal-install, pandoc) nor for openjdk@17 (formulae.brew.sh lists only
+    # arm64_* and x86_64_linux bottles) -- `brew install` compiles from
+    # source for hours. Instead: prebuilt Pandoc 3.11 zip + prebuilt Temurin
+    # 17 tarball; the only brew command left is the basictex CASK (a binary
+    # .pkg installer, so --force-bottle is neither needed nor applicable).
+    # BSD `timeout` is still absent, so the watchdog tier is still exercised.
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Pandoc, BasicTeX and a JDK
+      - name: Install Pandoc 3.11 (prebuilt binary, no Homebrew build)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          brew install pandoc
+          # Verified release assets for tag 3.11: pandoc-3.11-x86_64-macOS.zip
+          # and pandoc-3.11-arm64-macOS.zip -- pin 3.11 for parity with the
+          # Windows job and the dev host (not "latest").
+          ARCH="$(uname -m)"   # x86_64 on macos-15-intel, arm64 on Apple Silicon
+          mkdir -p /tmp/pandoc
+          gh release download 3.11 --repo jgm/pandoc \
+            --pattern "*-${ARCH}-macOS.zip" --dir /tmp/pandoc
+          unzip -q /tmp/pandoc/*.zip -d /tmp/pandoc
+          PANDOC_FILE="$(find /tmp/pandoc -type f \( -path '*/bin/pandoc' -o -name 'pandoc' \) | head -n 1)"
+          echo "$(dirname "$PANDOC_FILE")" >> "$GITHUB_PATH"
+
+      - name: Verify Pandoc
+        run: pandoc --version | head -1
+
+      - name: Install BasicTeX (cask) and JDK 17 (prebuilt Temurin)
+        shell: bash
+        run: |
+          # BasicTeX cask downloads a prebuilt .pkg from CTAN -- no compilation.
           brew install --cask basictex
-          brew install openjdk@17        # check 4 must ASSERT on macOS, not skip
           echo "/Library/TeX/texbin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix openjdk@17)/bin" >> "$GITHUB_PATH"
+
+          # openjdk@17 has NO x86_64_sequoia bottle; use the prebuilt Temurin
+          # 17 macOS x64 tarball (~181 MB, verified 200 OK from Adoptium)
+          # instead -- check 4 must ASSERT on macOS, not skip. Skip the
+          # download if javac is already on PATH.
+          if command -v javac >/dev/null 2>&1; then
+            echo "javac already on PATH: $(javac -version 2>&1)"
+          else
+            curl -fsSL -o /tmp/temurin17.tar.gz \
+              "https://api.adoptium.net/v3/binary/latest/17/ga/mac/x64/jdk/hotspot/normal/eclipse"
+            mkdir -p /tmp/temurin17
+            tar -xzf /tmp/temurin17.tar.gz -C /tmp/temurin17 --strip-components=1
+            JAVA_HOME_DIR="$(find /tmp/temurin17 -maxdepth 3 -type d -name Home | head -n 1)"
+            echo "$JAVA_HOME_DIR/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Install BasicTeX packages required by custom.tex
+        run: |
           sudo /Library/TeX/texbin/tlmgr update --self
           # mathtools + placeins ADDED vs the reviewer's list: the 2026-12-29
           # repro probes proved custom.tex's mandatory set needs them and

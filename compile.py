@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""compile.py -- cross-platform launcher for the Agent config pipeline.
+"""compile.py -- cross-platform launcher for the test-os-independence branch's config pipeline.
 
 WHY THIS FILE EXISTS
 --------------------
-compile.bat is cmd.exe-only. The OS-independence work (Agent/os-independence-
-config-lua-report.md, section 4.14/X.2) requires the same pipeline to run on
+compile.bat is cmd.exe-only (and intentionally absent from the
+test-os-independence branch -- main keeps it). The OS-independence work (os-independence-config-lua-report.md,
+kept out-of-repo; section 4.14/X.2) requires the same pipeline to run on
 Linux/macOS/Windows from one entry point, and the CI suite
-(Agent/tests/verify_os_independence.py, driven by .github/workflows/test-os.yml)
+(tests/verify_os_independence.py, driven by .github/workflows/test-os.yml)
 uses it on every check. This launcher mirrors the parts of compile.bat the
 suite needs; it is deliberately NOT a full compile.bat clone (see SCOPE).
 
@@ -44,7 +45,7 @@ ENVIRONMENT CONTRACT (same invariants compile.bat establishes)
     UNSET so the filters exercise their own fallback order (report 4.7:
     XDG_CACHE_HOME -> HOME/.cache -> TMPDIR -> /tmp, never pollute the notes
     folder). The preprocessor still needs a directory argument, so it gets
-    <Agent>/md2pdf_cache;
+    <repo>/md2pdf_cache;
   * compiler env overrides (PYTHON, C_COMPILER, ...) are intentionally NOT
     set here, so the filters' own defaults are exercised (check 1 depends on
     PYTHON being absent).
@@ -60,9 +61,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-# Path derivation: this file lives in <repo>/Agent/, so REPO is the Agent root
-# and CONFIG is the PATCHED filter set under test (never root's config/).
-REPO = Path(__file__).resolve().parent          # .../Agent
+# Path derivation: this file sits at the repo root of the test-os-independence
+# branch, so REPO is the repo root and CONFIG (config/) holds the PATCHED
+# filter set under test. On main this file does not exist.
+REPO = Path(__file__).resolve().parent          # repo root
 CONFIG = REPO / "config"
 
 # Every config file the pipeline touches; missing ones abort early with a
@@ -190,7 +192,7 @@ def whiteboard_html(tex_out: Path, stem: str, work: Path, out_dir: Path,
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Cross-platform compile.py for the Agent pipeline.")
+    ap = argparse.ArgumentParser(description="Cross-platform compile.py for the test-os-independence pipeline.")
     ap.add_argument("inputs", nargs="+", help="one or more .md/.txt files")
     ap.add_argument("--out-dir", default=None,
                     help="directory for generated .pdf/.html (default: next to the first input)")
@@ -234,7 +236,7 @@ def main() -> None:
         else:
             # Leave MD2PDF_CACHE unset so the filters exercise their own
             # fallback order (report 4.7); the preprocessor still needs a
-            # directory argument, so point it at the Agent cache.
+            # directory argument, so point it at the repo cache.
             cache = str(REPO / "md2pdf_cache")
         # Canonical (symlink-resolved) input dir: keeps the Lua cache hash and
         # PY_TEMPLATE's os.path.realpath(os.getcwd()) in agreement (report 4.9).

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""verify_os_independence.py -- OS-torture suite for the Agent pipeline.
+"""verify_os_independence.py -- OS-torture suite for the test-os-independence pipeline.
 
-Implements the 9 concrete checks from Agent/os-independence-testing-workflow.txt,
-then (unless --skip-regression) compiles the existing regression documents with
+Implements the 9 concrete checks from the OS-independence testing workflow
+(out-of-repo provenance: Agent/os-independence-testing-workflow.txt), then
+(unless --skip-regression) compiles the existing regression documents with
 MD2PDF_CONFIRM_EXEC=0. Exits non-zero if any single assertion breaks.
 
 Usage:
-    python3 Agent/tests/verify_os_independence.py --out-dir artifacts/local [--skip-regression]
-    python3 Agent/tests/verify_os_independence.py --out-dir artifacts/ci --skip-pdf-if-no-tex
+    python3 tests/verify_os_independence.py --out-dir artifacts/local [--skip-regression]
+    python3 tests/verify_os_independence.py --out-dir artifacts/ci --skip-pdf-if-no-tex
 
 Design notes (deviations from the workflow text, deliberate):
   * Checks that only need fence *execution* (1,2,3-warnings,4,5,9) use
@@ -31,11 +32,14 @@ import sys
 import time
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent          # Agent/tests
-AGENT = HERE.parent                              # Agent
-COMPILE_PY = AGENT / "compile.py"
-REPO = AGENT.parent
-DOCS = REPO / "documentation"
+HERE = Path(__file__).resolve().parent          # <repo>/tests
+ROOT = HERE.parent                               # repo root (test-os-independence branch)
+COMPILE_PY = ROOT / "compile.py"
+# documentation/ is intentionally ABSENT on the test-os-independence branch (user decision
+# 2026-12-29; main keeps all of it) -- run_regressions() skips when the
+# fixture files are missing, so the regression step is a no-op here. The 9
+# OS-torture checks generate their own inputs and are unaffected.
+DOCS = ROOT / "documentation"
 
 # Tool detection drives graceful degradation: PDF/HTML assertions need xelatex
 # (+ texlua/dvisvgm for the whiteboard path), but fence EXECUTION happens
@@ -521,7 +525,7 @@ def run_regressions(out_dir: Path):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="OS-independence verification suite (Agent pipeline).")
+    ap = argparse.ArgumentParser(description="OS-independence verification suite (test-os-independence pipeline).")
     ap.add_argument("--out-dir", required=True, help="directory for generated artifacts")
     ap.add_argument("--skip-pdf-if-no-tex", action="store_true",
                     help="downgrade PDF/HTML assertions to skips when TeX tools are missing")

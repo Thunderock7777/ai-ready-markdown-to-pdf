@@ -124,11 +124,19 @@ end
 local function write_file(p, s)
   local f = assert(io.open(p, "wb")); f:write(s); f:close()
 end
+-- [OS-IND 4.5] file_exists must reject DIRECTORIES on POSIX: fopen(dir,"rb")
+-- succeeds there (only reads fail with EISDIR), so a bare open/close returned
+-- true for dirs. The err==nil read check fixes that while keeping 0-byte cache
+-- artifacts working: read(1) on EOF returns nil WITH nil error (probe-verified
+-- on Pandoc 3.11 / Lua 5.4). No lfs in Pandoc's Lua -- do not "simplify" to it.
 local function file_exists(p)
   if not p or p == "" then return false end
   if IS_WIN and p:find("[\128-\255]") then return read_file(p) ~= nil end
-  local f = io.open(p, "rb"); if f then f:close(); return true end
-  return false
+  local f = io.open(p, "rb")
+  if not f then return false end
+  local _, err = f:read(1)   -- empty file: nil,nil -> still a file; POSIX dir: read fails -> false
+  f:close()
+  return err == nil
 end
 local function file_hash(p) local s = read_file(p); return s and pandoc.sha1(s) or nil end
 local function slash(p)     return (p:gsub("\\", "/")) end
@@ -141,6 +149,22 @@ local function quote_executable(exe)
   if exe:match('^".*"$') or exe:match("^'.*'$") then return exe end
   if IS_WIN then return '"' .. to_os_path(exe) .. '"' end
   return "'" .. exe:gsub("'", "'\\''") .. "'"
+end
+-- [OS-IND 4.12] Strip surrounding double/single quotes from an env-supplied
+-- executable path: quote_executable (:140) accepts both styles, so the javac
+-- probe and any fingerprint code must strip both before spawning.
+local function strip_quotes(s)
+  return (s:match('^"(.*)"$')) or (s:match("^'(.*)'$")) or s
+end
+-- [OS-IND 4.6] Quote a filesystem path for interpolation into a shell command
+-- line. Windows keeps cmd.exe's double quotes (byte-identical to the old
+-- '" .. to_os_path(p) .. "' form -- zero Windows behaviour change); POSIX uses
+-- single quotes with '\'' escaping so $, backticks and spaces in cache /
+-- working / output paths cannot be expanded or split by /bin/sh. Used by every
+-- command builder and by the 4.4 watchdog invocation.
+local function q_path(p)
+  if IS_WIN then return '"' .. to_os_path(p) .. '"' end
+  return "'" .. (p:gsub("'", "'\\''")) .. "'"
 end
 local function trim_end(s)  return (s:gsub("%s+$", "")) end
 local function crlf_to_lf(s) return (s:gsub("\r\n", "\n")) end
@@ -178,9 +202,28 @@ local function last_lines(txt, n)
   return table.concat(keep, "\n")
 end
 
-local CACHE_DIR = os.getenv("MD2PDF_CACHE")
-if not CACHE_DIR or CACHE_DIR == "" then
-  CACHE_DIR = (os.getenv("TEMP") or os.getenv("TMPDIR") or ".") .. "/md2pdf_cache"
+-- [OS-IND 4.7] Cache-dir resolution. "" counts as UNSET (the Lua truthiness
+-- trap: the old `os.getenv("TEMP") or ...` chain produced "/md2pdf_cache"
+-- when TEMP was an empty string). POSIX prefers XDG_CACHE_HOME / HOME/.cache
+-- over /tmp because C/C++ fences COMPILE AND EXECUTE binaries inside
+-- CACHE_DIR (noexec /tmp would break them); Windows adds TMP. The launcher
+-- should still export an absolute MD2PDF_CACHE (compile.bat:75 pattern).
+local function env_set(name)
+  local v = os.getenv(name)
+  return (v and v ~= "") and v or nil
+end
+local CACHE_DIR = env_set("MD2PDF_CACHE")
+if not CACHE_DIR then
+  if IS_WIN then
+    CACHE_DIR = (env_set("TEMP") or env_set("TMP") or ".") .. "/md2pdf_cache"
+  else
+    -- Prefer home/XDG over /tmp: /tmp may be mounted noexec, and C/C++ fences
+    -- compile and execute their binaries inside CACHE_DIR (see c_command/cpp_command).
+    CACHE_DIR = (env_set("XDG_CACHE_HOME") and env_set("XDG_CACHE_HOME") .. "/md2pdf")
+      or (env_set("HOME") and env_set("HOME") .. "/.cache/md2pdf")
+      or (env_set("TMPDIR") and env_set("TMPDIR") .. "/md2pdf_cache")
+      or "/tmp/md2pdf_cache"
+  end
 end
 CACHE_DIR = slash(CACHE_DIR):gsub("/+$", "")
 pandoc.system.make_directory(CACHE_DIR, true)
@@ -404,7 +447,10 @@ def _audit(_ev, _args):
             _w = any(_c in _mode for _c in "wax+")
         _full = os.path.realpath(os.path.abspath(os.fsdecode(_p)))
         _n = os.path.normcase(_full)
-        _key = _n.replace("\\", "/")
+        # [OS-IND 4.9] Only rewrite \ -> / in dep/write keys on Windows; on POSIX a
+        # literal backslash is a valid filename character and must survive byte-exact
+        # (the _write_deps os.sep restore below is a no-op on POSIX, so no change needed there).
+        _key = _n.replace("\\", "/") if os.sep == "\\" else _n
         if (_n == _CACHE_PREFIX or _n.startswith(_CACHE_PREFIX + "_")
             or _n.startswith(_CACHE_PREFIX + ".")):
             return                                     # this block's own cache artifacts
@@ -526,7 +572,9 @@ _main()
 
 register{
   id = "python", label = "Python", names = { "python", "py", "python3", "py3" },
-  exe_env = "PYTHON", exe_default = IS_WIN and "py" or "python", ext = "py",
+  -- [OS-IND 4.1] non-Windows default is python3: modern distros ship only
+  -- python3, and a bare "python" default dies there with exit 127.
+  exe_env = "PYTHON", exe_default = IS_WIN and "py" or "python3", ext = "py",
   auto_deps = true,
   template = PY_TEMPLATE,
 }
@@ -558,8 +606,10 @@ local function c_command(exe, script, out, err, prefix, text)
   local bin = prefix .. (IS_WIN and "_bin.exe" or "_bin")
   local comp = quote_executable(exe) .. ' -O2 -o ' .. quote_executable(bin) .. ' ' .. quote_executable(script) .. ' -lm'
   local run = quote_executable(bin)
-  return comp .. ' < ' .. NULL_DEV .. ' > "' .. to_os_path(out) .. '" 2> "' .. to_os_path(err) .. '" && ' ..
-         run .. ' < ' .. NULL_DEV .. ' >> "' .. to_os_path(out) .. '" 2>> "' .. to_os_path(err) .. '"'
+  -- [OS-IND 4.6] q_path (not '"..to_os_path.."' double quotes): POSIX-safe.
+  -- The binary is compiled AND executed inside CACHE_DIR -- see 4.7's noexec note.
+  return comp .. ' < ' .. NULL_DEV .. ' > ' .. q_path(out) .. ' 2> ' .. q_path(err) .. ' && ' ..
+         run .. ' < ' .. NULL_DEV .. ' >> ' .. q_path(out) .. ' 2>> ' .. q_path(err)
 end
 
 register{
@@ -602,8 +652,9 @@ local function cpp_command(exe, script, out, err, prefix, text)
   local bin = prefix .. (IS_WIN and "_bin.exe" or "_bin")
   local comp = quote_executable(exe) .. ' -O2 -std=c++17 -o ' .. quote_executable(bin) .. ' ' .. quote_executable(script)
   local run = quote_executable(bin)
-  return comp .. ' < ' .. NULL_DEV .. ' > "' .. to_os_path(out) .. '" 2> "' .. to_os_path(err) .. '" && ' ..
-         run .. ' < ' .. NULL_DEV .. ' >> "' .. to_os_path(out) .. '" 2>> "' .. to_os_path(err) .. '"'
+  -- [OS-IND 4.6] q_path (not '"..to_os_path.."' double quotes): POSIX-safe.
+  return comp .. ' < ' .. NULL_DEV .. ' > ' .. q_path(out) .. ' 2> ' .. q_path(err) .. ' && ' ..
+         run .. ' < ' .. NULL_DEV .. ' >> ' .. q_path(out) .. ' 2>> ' .. q_path(err)
 end
 
 register{
@@ -659,16 +710,25 @@ local function java_command(exe, script, out, err, prefix, text)
   local java_dir = prefix .. "_java"
   local javac_env = os.getenv("JAVAC_COMPILER")
   local javac = (javac_env and javac_env ~= "") and javac_env or "javac"
-  local has_javac = file_exists(javac) or file_exists(javac .. ".exe")
-      or (os.execute((IS_WIN and "where " or "which ") .. quote_executable(javac) .. " > " .. NULL_DEV .. " 2>&1") == 0)
+  -- [OS-IND 4.2] The old probe `os.execute(... where/which ... ) == 0` NEVER
+  -- matched in Lua 5.4 (success returns true,"exit",0), so has_javac was false
+  -- on EVERY platform and Java fences silently used source-launch mode.
+  -- pandoc.pipe raises on a missing executable or a non-zero exit;
+  -- `javac -version` exits 0 on every JDK (the version text may go to stderr
+  -- on JDK 8 -- pandoc.pipe forwards child stderr, so it is harmless console
+  -- noise). No shell, no where/which/command -v. NOTE: once this probe works,
+  -- Windows switches to javac+-cp for the first time -- run the Java
+  -- regression (verify_os_independence.py check 4).
+  local has_javac = pcall(pandoc.pipe, strip_quotes(javac), { "-version" }, "")
+      or file_exists(javac) or file_exists(javac .. ".exe")
   if has_javac then
-    local comp = quote_executable(javac) .. ' -d "' .. to_os_path(java_dir) .. '" ' .. quote_executable(script)
-    local run = quote_executable(exe) .. ' -cp "' .. to_os_path(java_dir) .. '" ' .. class_name
-    return comp .. ' < ' .. NULL_DEV .. ' > "' .. to_os_path(out) .. '" 2> "' .. to_os_path(err) .. '" && ' ..
-           run .. ' < ' .. NULL_DEV .. ' >> "' .. to_os_path(out) .. '" 2>> "' .. to_os_path(err) .. '"'
+    local comp = quote_executable(javac) .. ' -d ' .. q_path(java_dir) .. ' ' .. quote_executable(script)
+    local run = quote_executable(exe) .. ' -cp ' .. q_path(java_dir) .. ' ' .. class_name
+    return comp .. ' < ' .. NULL_DEV .. ' > ' .. q_path(out) .. ' 2> ' .. q_path(err) .. ' && ' ..
+           run .. ' < ' .. NULL_DEV .. ' >> ' .. q_path(out) .. ' 2>> ' .. q_path(err)
   else
     return quote_executable(exe) .. ' ' .. quote_executable(script) ..
-           ' < ' .. NULL_DEV .. ' > "' .. to_os_path(out) .. '" 2> "' .. to_os_path(err) .. '"'
+           ' < ' .. NULL_DEV .. ' > ' .. q_path(out) .. ' 2> ' .. q_path(err)
   end
 end
 
@@ -692,8 +752,11 @@ end
 
 local function mermaid_command(exe, script, out, err, prefix, text)
   local fig = prefix .. "_1.pdf"
-  return quote_executable(exe) .. ' -i ' .. quote_executable(script) .. ' -o "' .. to_os_path(fig) .. '" -b transparent' ..
-         ' < ' .. NULL_DEV .. ' > "' .. to_os_path(out) .. '" 2> "' .. to_os_path(err) .. '"'
+  -- [OS-IND 4.6] q_path-quoted figure/output paths (POSIX-safe).
+  -- Container/CI caveat (report 4.14/X.3): mmdc's headless Chromium needs
+  -- --no-sandbox in Docker/GHA; mermaid_command has no -p hook yet.
+  return quote_executable(exe) .. ' -i ' .. quote_executable(script) .. ' -o ' .. q_path(fig) .. ' -b transparent' ..
+         ' < ' .. NULL_DEV .. ' > ' .. q_path(out) .. ' 2> ' .. q_path(err)
 end
 
 register{
@@ -1629,13 +1692,37 @@ local function base_name_of(p)
   return p:match("([^/]+)$") or p
 end
 
+-- [OS-IND 4.3] Strip a file:// URL to a native-style path; nil if not a file://
+-- URL. The host is parsed BEFORE any slash decision so every shape works:
+--   file:///home/u/a.png       -> /home/u/a.png     (POSIX root preserved --
+--                                                   the old gsub("^file:///*") ate it)
+--   file:///C:/a.png           -> C:/a.png          (drive, / or \ separator)
+--   file://localhost/C:/a.png  -> C:/a.png          (localhost host dropped)
+--   file://server/share/a      -> //server/share/a  (UNC kept as //host/path)
+--   file:////server/share/a    -> //server/share/a  (4-slash UNC, Chromium/VS Code)
+-- Duplicated (not shared) in markdown-normalizer.lua -- filters stay
+-- self-contained per the repo rule.
+local function file_url_to_path(u)
+  local host, path = u:match("^file://([^/]*)(.*)$")
+  if not host then return nil end
+  if host == "" or host:lower() == "localhost" then
+    if path:match("^//[^/]") then return path end            -- 4-slash UNC: //server/share/...
+    if path:match("^/%a:[/\\]") then return path:sub(2) end  -- /C:/... or /C:\... -> C:/... / C:\...
+    if path:match("^%a:[/\\]") then return path end          -- file://C:\... (drive as first segment)
+    return "/" .. path:gsub("^/+", "")                       -- POSIX root (file:/// -> /)
+  end
+  if host:match("^%a:$") then return host .. path end        -- file://C:/... (drive as host)
+  return "//" .. host .. path                                -- UNC: //server/share/...
+end
+
 local function resolve_local_ref(base_dir, ref_url)
   local raw = (ref_url or ""):gsub("&amp;", "&"):match("^%s*(.-)%s*$")
   local path_only, suffix = raw:match("^([^?#]+)(.*)$")
   path_only = path_only or raw
   suffix = suffix or ""
-  if path_only:match("^file:///") then
-    path_only = path_only:gsub("^file:///*", "")
+  if path_only:match("^file://") then
+    local up = file_url_to_path(path_only)
+    if up then path_only = up end
   end
   local function normalize_ref_path(path)
     local norm_p = slash(path)
@@ -2151,10 +2238,67 @@ local function command_line(spec, exe, script, out, err, prefix, text)
       return custom_cmd
     end
   end
-  local launch = quote_executable(exe) .. ' "' .. to_os_path(script) .. '"'
-  local cmd = launch .. " < " .. NULL_DEV .. ' > "' .. to_os_path(out) .. '" 2> "' .. to_os_path(err) .. '"'
+  local launch = quote_executable(exe) .. ' ' .. q_path(script)
+  local cmd = launch .. " < " .. NULL_DEV .. ' > ' .. q_path(out) .. ' 2> ' .. q_path(err)
   if IS_WIN and launch:find('^"') then cmd = '"' .. cmd .. '"' end   -- cmd.exe /c quote rule
   return cmd
+end
+
+-- ---- POSIX timeout tool resolution (lazy, memoised) ---------------------------
+local TIMEOUT_WATCHDOG_SRC = [[
+import os, signal, subprocess, sys
+p = subprocess.Popen(sys.argv[2], shell=True, start_new_session=True)
+try:
+    rc = p.wait(timeout=float(sys.argv[1]))
+except subprocess.TimeoutExpired:
+    os.killpg(p.pid, signal.SIGKILL)
+    p.wait()
+    sys.exit(124)
+sys.exit(rc if rc >= 0 else 128 - rc)
+]]
+local TIMEOUT_MODE, TIMEOUT_TOOL, TIMEOUT_PY = nil, nil, nil
+local TIMEOUT_RESOLVED = false
+local function probe_exit(cmd)   -- -> exit code; handles Lua 5.1 numeric and 5.2+ tuple returns
+  local a, _, c = os.execute(cmd)
+  if a == true then return 0 end
+  if type(a) == "number" then return a end
+  return c
+end
+local function resolve_timeout_mode()
+  if TIMEOUT_RESOLVED then return TIMEOUT_MODE end
+  TIMEOUT_RESOLVED = true
+  local function try(tool, args)
+    return probe_exit(tool .. " " .. args .. " > " .. NULL_DEV .. " 2>&1") == 0
+  end
+  for _, tool in ipairs({ "timeout", "gtimeout" }) do   -- GNU coreutils: -k + fractional seconds
+    if try(tool, "-k 1 0.5 true") then
+      TIMEOUT_MODE, TIMEOUT_TOOL = "gnu", tool
+      break
+    end
+  end
+  if not TIMEOUT_MODE then   -- deterministic watchdog: fractional seconds, exit 124, process-group kill
+    local py = (probe_exit("python3 -V > " .. NULL_DEV .. " 2>&1") == 0) and "python3"
+            or (probe_exit("python -V > " .. NULL_DEV .. " 2>&1") == 0) and "python"
+    if py then
+      local wd = CACHE_DIR .. "/md2pdf_timeout_watchdog.py"
+      if pcall(write_file, wd, TIMEOUT_WATCHDOG_SRC) then
+        TIMEOUT_MODE, TIMEOUT_TOOL, TIMEOUT_PY = "watchdog", "python-watchdog", py
+      end
+    end
+  end
+  if not TIMEOUT_MODE then   -- BusyBox last resort (integer clamp; exit-code caveat documented)
+    for _, tool in ipairs({ "timeout", "gtimeout" }) do
+      if try(tool, "1 true") then
+        TIMEOUT_MODE, TIMEOUT_TOOL = "plain", tool
+        break
+      end
+    end
+  end
+  if not TIMEOUT_MODE then
+    TIMEOUT_MODE = "none"
+    warn("no timeout tool found (GNU timeout/gtimeout or python3); code blocks will run untimed")
+  end
+  return TIMEOUT_MODE
 end
 
 local function execute(cmd, timeout_sec, prefix)    -- -> success, exit code, timed_out
@@ -2191,10 +2335,24 @@ local function execute(cmd, timeout_sec, prefix)    -- -> success, exit code, ti
     os.remove(ps1)
     code = (a == true) and 0 or (type(a) == "number" and a or c)
   else
+    local mode = resolve_timeout_mode()   -- [OS-IND 4.4] gnu | watchdog | plain | none
     local sh_cmd = "'" .. cmd:gsub("'", "'\\''") .. "'"
-    local wrapped = string.format("timeout -k 2 %d sh -c %s", math.floor(timeout_sec), sh_cmd)
+    local wrapped
+    if mode == "gnu" then
+      wrapped = string.format("%s -k 2 %g sh -c %s", TIMEOUT_TOOL, timeout_sec, sh_cmd)
+    elseif mode == "watchdog" then
+      wrapped = string.format("%s %s %g %s", q_path(TIMEOUT_PY),
+        q_path(CACHE_DIR .. "/md2pdf_timeout_watchdog.py"), timeout_sec, q_path(cmd))
+    elseif mode == "plain" then
+      wrapped = string.format("%s %d sh -c %s", TIMEOUT_TOOL, math.max(1, math.ceil(timeout_sec)), sh_cmd)
+    else
+      wrapped = "sh -c " .. sh_cmd
+    end
     local a, _, c = os.execute(wrapped)
     code = (a == true) and 0 or (type(a) == "number" and a or c)
+    if mode == "plain" and (code == 137 or code == 143) then
+      code = 124   -- non-GNU timeout may report the child's signal-death status instead of 124
+    end
   end
 
   if code == 124 then return false, 124, true end
@@ -2248,6 +2406,11 @@ local function run_fresh(el, spec, exe, name)
       if code == 127 or code == 9009 or err:find("not recognized") then            -- sh / cmd.exe use these for "command not found"
         msg = msg .. string.format(" -- if '%s' itself is missing, install it or set the %s environment variable",
                                    exe, spec.exe_env)
+        if not IS_WIN and code == 127 then
+          -- [OS-IND 4.4] 127 can also mean the TIMEOUT WRAPPER is missing, not
+          -- the language executable -- say so instead of misdirecting the user.
+          msg = msg .. " (on POSIX a missing timeout wrapper / python3 also yields 127)"
+        end
       end
     end
     warn(msg)

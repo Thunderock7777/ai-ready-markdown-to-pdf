@@ -1,29 +1,36 @@
 # ============================================================================
-# OS Independence Test -- proves the PATCHED AGENT pipeline (Agent/config/*.lua,
-# Agent/compile.py) works on Linux (Debian/GNU + Alpine/BusyBox), macOS and
-# Windows, per the four-step workflow in Agent/os-independence-testing-workflow.txt.
+# OS Independence Test -- proves the PATCHED pipeline on the
+# test-os-independence branch (config/*.lua + compile.py +
+# tests/verify_os_independence.py) works on
+# Linux (Debian/GNU + Alpine/BusyBox), macOS and Windows, per the four-step
+# OS-independence testing workflow (out-of-repo provenance:
+# Agent/os-independence-testing-workflow.txt).
 #
-# Why this file differs from the reviewer's draft yaml (every difference is
-# forced by the "patch the Agent copy only, never touch root files" constraint
-# or by host reality -- see also Agent/os-independence-config-lua-report.md):
+# BRANCH LAYOUT: test-os-independence is a SLIM OS-independence repo following
+# the README folder structure -- config/ holds the patched filters, compile.py sits
+# at top level (replacing compile.bat, which is main-only), tests/ holds the
+# suite. documentation/, vscode-extension/, the old tests/agent_suites and the
+# Windows batch entry points are intentionally absent (main keeps everything;
+# anything can be re-added at any time).
 #
-#   1. Paths point at Agent/ (Agent/tests/verify_os_independence.py), because
-#      the patches live in Agent/config/*.lua and Agent/compile.py. Root's
-#      config/ and compile.bat are NOT modified by this branch.
-#   2. The macOS job installs a JDK (openjdk@17): the workflow's own check
-#      table requires check 4 (multi-class Java fence) to ASSERT on macOS, but
-#      macos-latest ships no java/javac -- without this step check 4 would skip
-#      everywhere except the Linux jobs.
-#   3. No special handling for missing TeX/Java is needed in the yaml: the
+# Job design notes:
+#   1. The macOS job installs a JDK (openjdk@17): the check table requires
+#      check 4 (multi-class Java fence) to ASSERT on macOS, but macos-latest
+#      ships no java/javac -- without this step check 4 would skip everywhere
+#      except the Linux jobs.
+#   2. No special handling for missing TeX/Java is needed in the yaml: the
 #      verify script auto-detects every tool (pandoc/xelatex/texlua/dvisvgm/
 #      gcc/g++/javac/java) and downgrades affected assertions to loud SKIPs
 #      instead of failing. That matters for the Alpine container (no TeX Live)
 #      and windows-latest (no TeX): fence EXECUTION is still tested there
 #      (the Lua filters run inside pandoc), only PDF/HTML rendering skips.
+#   3. The suite's regression step SKIPS on test-os-independence (the
+#      documentation/ fixtures are main-only for now); the 9 OS-torture checks
+#      are the CI gate here.
 #   4. MD2PDF_CONFIRM_EXEC=0 at the workflow level is belt-and-braces:
-#      Agent/compile.py already defaults all MD2PDF_CONFIRM_* to "0" so CI
-#      never blocks on the interactive trust prompt (code-fence-runner.lua
-#      prompts via io.read on cache misses when confirm != 0).
+#      compile.py already defaults all MD2PDF_CONFIRM_* to "0" so CI never
+#      blocks on the interactive trust prompt (code-fence-runner.lua prompts
+#      via io.read on cache misses when confirm != 0).
 # ============================================================================
 
 name: OS Independence Test
@@ -69,7 +76,7 @@ jobs:
         # The 9 checks + the two regression documents (compiled-fence-test.md,
         # filter-feature-regression.md) with MD2PDF_CONFIRM_EXEC=0.
         # Exits non-zero if ANY assertion breaks (workflow step 2 contract).
-        run: python3 Agent/tests/verify_os_independence.py --out-dir artifacts/linux-debian
+        run: python3 tests/verify_os_independence.py --out-dir artifacts/linux-debian
 
       - name: Upload outputs
         # Artifacts (tex/pdf/html per check + logs) for visual inspection
@@ -104,7 +111,7 @@ jobs:
           #                   path (report 4.2) on musl as well as glibc
 
       - name: Run OS-independence test suite
-        run: python3 Agent/tests/verify_os_independence.py --out-dir artifacts/linux-alpine
+        run: python3 tests/verify_os_independence.py --out-dir artifacts/linux-alpine
 
       - name: Upload outputs
         if: always()
@@ -154,7 +161,7 @@ jobs:
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Run OS-independence test suite
-        run: python3 Agent/tests/verify_os_independence.py --out-dir artifacts/macos
+        run: python3 tests/verify_os_independence.py --out-dir artifacts/macos
 
       - name: Upload outputs
         if: always()
@@ -192,7 +199,7 @@ jobs:
 
       - name: Run Lua/Code-fence Windows regression (incl. javac if present)
         shell: pwsh
-        run: py -3 Agent\tests\verify_os_independence.py --skip-pdf-if-no-tex --out-dir artifacts/windows
+        run: py -3 tests\verify_os_independence.py --skip-pdf-if-no-tex --out-dir artifacts/windows
 
       - name: Upload outputs
         if: always()

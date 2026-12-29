@@ -15,15 +15,55 @@ if not input_path or not output_path then
   os.exit(1)
 end
 
-cache_dir = cache_dir or "md2pdf_cache"
-cache_dir = cache_dir:gsub("\\", "/")
+-- Empty arg[3] must fall back to the default ("" is truthy in Lua).
+if not cache_dir or cache_dir == "" then cache_dir = "md2pdf_cache" end
+
+local IS_WIN = package.config:sub(1, 1) == "\\"
+local NULL_DEV = IS_WIN and "NUL" or "/dev/null"
+
+-- Quote a path for the platform shell (Windows: cmd.exe double quotes; POSIX: /bin/sh single quotes).
+local function shq(p)
+  if IS_WIN then return '"' .. p .. '"' end
+  return "'" .. (p:gsub("'", "'\\''")) .. "'"
+end
+
+-- Normalise backslashes to forward slashes (Windows-style paths); a no-op on POSIX,
+-- where `\` is a valid filename character.
+local function fwd(p)
+  if IS_WIN then return (p:gsub("\\", "/")) end
+  return p
+end
+
+-- Run a shell command; return its exit code under Lua 5.1 (numeric) and 5.2+ (tuple) conventions.
+local function run_shell(cmd)
+  local a, _, c = os.execute(cmd)
+  if a == true then return 0 end
+  if type(a) == "number" then return a end
+  return c
+end
+
+cache_dir = fwd(cache_dir)
 if cache_dir:sub(-1) == "/" then
   cache_dir = cache_dir:sub(1, -2)
 end
 
--- Ensure cache dir exists
+-- Ensure cache dir exists (recursive: lfs.mkdir creates only one level).
 if lfs and not lfs.attributes(cache_dir, "mode") then
-  lfs.mkdir(cache_dir)
+  local parts = {}
+  for seg in cache_dir:gmatch("[^/]+") do parts[#parts + 1] = seg end
+  local abs = cache_dir:sub(1, 1) == "/"
+  local cur = ""
+  for i, seg in ipairs(parts) do
+    if i == 1 and abs then cur = "/" .. seg
+    elseif i == 1 then cur = seg
+    else cur = cur .. "/" .. seg end
+    if not lfs.attributes(cur, "mode") then
+      local ok, err = lfs.mkdir(cur)
+      if not ok and err and not tostring(err):find("exists") then
+        io.stderr:write("[tex-to-html-preprocessor] Warning: could not create cache dir " .. cur .. ": " .. tostring(err) .. "\n")
+      end
+    end
+  end
 end
 
 local function read_file(path)
@@ -257,7 +297,7 @@ local function render_snippet_to_svg(snippet_body, env_name)
   local hash = md5 and md5.sumhexa(full_tex) or tostring(#full_tex)
   local svg_filename = "svg_" .. hash .. ".svg"
   local svg_path = cache_dir .. "/" .. svg_filename
-  local clean_path = svg_path:gsub("\\", "/")
+  local clean_path = fwd(svg_path)
 
   -- Check cache
   local sz = lfs and lfs.attributes(clean_path, "size")
@@ -273,17 +313,35 @@ local function render_snippet_to_svg(snippet_body, env_name)
     return nil
   end
 
-  local fwd_cache_dir = cache_dir:gsub("\\", "/")
-  local fwd_tmp_tex = tmp_tex_path:gsub("\\", "/")
-  local fwd_xdv = (cache_dir .. "/tmp_" .. hash .. ".xdv"):gsub("\\", "/")
-  local fwd_svg = clean_path:gsub("\\", "/")
+  local fwd_cache_dir = fwd(cache_dir)
+  local fwd_tmp_tex = fwd(tmp_tex_path)
+  local fwd_xdv = fwd(cache_dir .. "/tmp_" .. hash .. ".xdv")
+  local fwd_svg = fwd(clean_path)
 
-  local cmd_xelatex = string.format('xelatex -cnf-line=max_print_line=1000 -no-pdf -interaction=nonstopmode -output-directory="%s" "%s" >nul 2>&1',
-    fwd_cache_dir, fwd_tmp_tex)
-  os.execute(cmd_xelatex)
+  -- [OS-IND 9.1] Three fixes in one block:
+  --   * NULL_DEV instead of `>nul` -- on POSIX `>nul` created a STRAY FILE
+  --     named "nul" in the cwd instead of hitting the null device (verified
+  --     by check 8's stray-nul assertion);
+  --   * shq() single-quote escaping for POSIX paths containing $ / spaces /
+  --     backticks (check 6's hostile "work $dir space" cache);
+  --   * the exit status is now CHECKED (run_shell normalises Lua 5.1 numeric
+  --     vs 5.2+ tuple returns -- texlua is either), so a missing xelatex /
+  --     dvisvgm surfaces as a specific warning instead of only the generic
+  --     "failed to generate SVG" below.
+  -- -cnf-line=max_print_line=1000 is NOT optional: error-annotator.lua
+  -- rejoins log lines at exactly 1000 columns (report section 6).
+  local cmd_xelatex = string.format('xelatex -cnf-line=max_print_line=1000 -no-pdf -interaction=nonstopmode -output-directory=%s %s > %s 2>&1',
+    shq(fwd_cache_dir), shq(fwd_tmp_tex), NULL_DEV)
+  local xe_code = run_shell(cmd_xelatex)
+  if xe_code ~= 0 then
+    io.stderr:write("[tex-to-html-preprocessor] Warning: xelatex snippet compilation failed (exit " .. tostring(xe_code) .. ")\n")
+  end
 
-  local cmd_dvisvgm = string.format('dvisvgm --no-fonts -o "%s" "%s" >nul 2>&1', fwd_svg, fwd_xdv)
-  os.execute(cmd_dvisvgm)
+  local cmd_dvisvgm = string.format('dvisvgm --no-fonts -o %s %s > %s 2>&1', shq(fwd_svg), shq(fwd_xdv), NULL_DEV)
+  local dv_code = run_shell(cmd_dvisvgm)
+  if dv_code ~= 0 then
+    io.stderr:write("[tex-to-html-preprocessor] Warning: dvisvgm conversion failed (exit " .. tostring(dv_code) .. ")\n")
+  end
 
   -- Cleanup temporary auxiliary files
   os.remove(tmp_tex_path)

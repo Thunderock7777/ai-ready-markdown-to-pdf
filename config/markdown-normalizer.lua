@@ -458,10 +458,17 @@ local function group_end(s, b)
   return nil
 end
 
+-- [OS-IND 5.6] Same fix as code-fence-runner 4.5: on POSIX fopen(dir,"rb")
+-- SUCCEEDS (only reads fail with EISDIR), so a bare open/close reported
+-- directories as existing files. The 1-byte-read err==nil check fixes that
+-- while keeping 0-byte files "existing" (read(1) on EOF: nil,nil). No lfs in
+-- Pandoc's Lua -- do not "simplify" to lfs.attributes.
 local function file_exists(path)
   local fh = io.open(path, "rb")
-  if fh then fh:close(); return true end
-  return false
+  if not fh then return false end
+  local _, err = fh:read(1)   -- empty file: nil,nil -> still a file; POSIX dir: read fails -> false
+  fh:close()
+  return err == nil
 end
 
 -- Lookup tables derived from the REGISTRY (built once, read-only afterwards).
@@ -2645,12 +2652,43 @@ end
 -- ----------------------------------------------------------------------
 -- §6.4  Images, links, raw html
 -- ----------------------------------------------------------------------
+-- [OS-IND 5.1/5.2] Strip a file:// URL to a native-style path; nil if not a
+-- file:// URL. Same helper as code-fence-runner.lua 4.3 (duplicated because
+-- filters must stay self-contained): host parsed before any slash decision,
+-- so file:/// keeps the POSIX root, file://localhost/C:/ becomes C:/, and
+-- 2-/4-slash UNC survive as //host/path. Fixes image_fix dropping every
+-- file:/// image on Linux and link_fix emitting \href{run:home/...}.
+local function file_url_to_path(u)
+  local host, path = u:match("^file://([^/]*)(.*)$")
+  if not host then return nil end
+  if host == "" or host:lower() == "localhost" then
+    if path:match("^//[^/]") then return path end            -- 4-slash UNC: //server/share/...
+    if path:match("^/%a:[/\\]") then return path:sub(2) end  -- /C:/... or /C:\... -> C:/... / C:\...
+    if path:match("^%a:[/\\]") then return path end          -- file://C:\... (drive as first segment)
+    return "/" .. path:gsub("^/+", "")                       -- POSIX root (file:/// -> /)
+  end
+  if host:match("^%a:$") then return host .. path end        -- file://C:/... (drive as host)
+  return "//" .. host .. path                                -- UNC: //server/share/...
+end
+
 -- Drop images LaTeX cannot include, and say so (a missing file would be a LaTeX error).
 local function image_fix(el)
   local src = el.src or ""
-  local clean_src = src:gsub("^file:///*", ""):match("^([^?#]+)") or src
-  if not file_exists(clean_src) and file_exists((clean_src:gsub("%%20", " "))) then
-    clean_src = clean_src:gsub("%%20", " ")
+  local clean_src = src
+  if clean_src:match("^file://") then
+    local up = file_url_to_path(clean_src)
+    if up then clean_src = up end
+  end
+  clean_src = clean_src:match("^([^?#]+)") or clean_src
+  -- [OS-IND 5.4] Candidate order: literal -> %20-decoded -> backslash->slash ->
+  -- both. Windows-authored notes use `images\fig.png` (and sometimes
+  -- `images\my%20fig.png` -- hence the combined 4th candidate); on POSIX a
+  -- literal backslash is a valid filename character, so the literal path wins
+  -- whenever it exists. Supersedes the old %20-only fallback below.
+  local decoded = clean_src:gsub("%%20", " ")
+  local slashed = clean_src:gsub("\\", "/")
+  for _, cand in ipairs({ clean_src, decoded, slashed, slashed:gsub("%%20", " ") }) do
+    if file_exists(cand) then clean_src = cand; break end
   end
   local ext = clean_src:match("%.(%w+)$")
   local why
@@ -2665,7 +2703,15 @@ local function image_fix(el)
     warn("dropped image (" .. why .. "): " .. src)
     return {}
   end
-  if clean_src ~= src then el.src = clean_src end
+  if clean_src ~= src then
+    el.src = clean_src
+    -- [OS-IND 5.1] pandoc 3.11 semantics (probe-verified during patching):
+    -- element mutations only stick when the element is RETURNED. The old
+    -- `el.src = clean_src; return nil` was dead code -- this is what makes
+    -- the file:/// and backslash rewrites above actually reach the LaTeX
+    -- writer (otherwise includegraphics gets the raw URL and XeLaTeX dies).
+    return el
+  end
   return nil
 end
 
@@ -2693,8 +2739,18 @@ local function link_fix(el)
   end
 
   local is_file_proto = target:match("^file:") ~= nil
-  local clean = target:gsub("^file:///*", "")
-  clean = clean:gsub("^localhost/", "")
+  -- [OS-IND 5.2] file:// URL -> native path (drive-aware; localhost + UNC
+  -- safe -- same helper as 4.3/5.1). Replaces the old pair of gsubs that ate
+  -- the POSIX root slash and mishandled file://localhost/C:/.
+  local clean = target
+  if clean:match("^file://") then
+    local up = file_url_to_path(clean)
+    if up then clean = up end
+  end
+  -- [OS-IND 5.5] The \->/ rewrite stays unconditional ON PURPOSE: a
+  -- Windows-authored `docs\a.pdf` target should work when the note is
+  -- compiled on Linux (trade-off documented in report 5.5; image_fix uses the
+  -- safer literal-first candidate sequence instead -- see 5.4).
   clean = clean:gsub("\\", "/")
   clean = clean:gsub("%%(%x%x)", function(hex)
     return string.char(tonumber(hex, 16))

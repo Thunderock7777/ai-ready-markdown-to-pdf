@@ -99,6 +99,12 @@ jobs:
           cat << 'EOF' > /tmp/Dockerfile.run
           ARG BASE_IMAGE
           FROM ${BASE_IMAGE}
+          # pandoc/extra bases set ENTRYPOINT ["pandoc"] -- reset it! Without
+          # this, `docker run md2pdf-test:debian python3 /repo/tests/... --repo-root ...`
+          # actually runs `pandoc python3 /repo/tests/... --repo-root ... --out-dir ...`
+          # and fails with "Unknown option --repo-root / --out-dir". (Local repros
+          # used `--entrypoint bash`, which is why they never hit this.)
+          ENTRYPOINT []
           USER root
           COPY --chown=0:0 . /repo
           RUN chmod -R a-w,a+rX /repo

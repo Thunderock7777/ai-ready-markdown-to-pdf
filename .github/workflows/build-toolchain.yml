@@ -1,0 +1,79 @@
+# ============================================================================
+# Build Toolchain Images -- the heavy sandbox images
+# (docker/Dockerfile.debian, docker/Dockerfile.alpine) built ONLY when their
+# inputs change and pushed to GHCR, so test-os.yml can pull them in seconds.
+#
+# Per Agent/sandbox-suggestion.md adjustment 4: splitting the rare heavy
+# build (~10-20 min: apt + tlmgr + npm mermaid-cli + Chromium deps) from the
+# seconds-long thin test-image build keeps routine Lua/test commits off the
+# build path entirely.
+#
+# Trigger paths (branch-adjusted from the suggestion doc):
+#   docker/**               -- the Dockerfiles + the kpsewhich gate script
+#   config/custom.tex       -- the template the gate validates; a new
+#                              mandatory \usepackage there MUST rebuild the
+#                              image or the gate fails mid-PR
+#   this workflow itself
+# The doc's config/markmap/package-lock.json trigger was dropped: the branch
+# has no package-lock.json and compile.py skips the graph/Tree-View step
+# (see Dockerfile.debian's header note).
+#
+# FIRST-PUSH BOOTSTRAP: test-os.yml's pull step falls back to building the
+# image locally when GHCR does not have it yet, so the very first push works
+# even before this workflow has ever completed.
+#
+# OPS NOTE (from the suggestion doc): after the first push, check GHCR
+# package visibility (make both packages public if the repo is public) and
+# prune old commit-SHA tags occasionally to keep storage clean.
+# ============================================================================
+name: Build Toolchain Images
+
+on:
+  workflow_dispatch:            # manual rebuild from the Actions tab
+  push:
+    branches: [test-os-independence]
+    paths:
+      - "docker/**"
+      - "config/custom.tex"
+      - ".github/workflows/build-toolchain.yml"
+
+permissions:
+  contents: read
+  packages: write               # push images to GHCR with the run's token
+
+jobs:
+  build-push:
+    strategy:
+      fail-fast: false          # a debian-side failure must not hide alpine's
+      matrix:
+        include:
+          - name: debian
+            dockerfile: docker/Dockerfile.debian
+          - name: alpine
+            dockerfile: docker/Dockerfile.alpine
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .            # repo root: the Dockerfiles COPY config/ + docker/
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/md2pdf-toolchain-${{ matrix.name }}:latest
+            ghcr.io/${{ github.repository_owner }}/md2pdf-toolchain-${{ matrix.name }}:${{ github.sha }}
+          # GitHub-Actions layer cache: the apt/tlmgr/npm layers survive
+          # routine rebuilds, so only genuine toolchain drift costs minutes.
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}

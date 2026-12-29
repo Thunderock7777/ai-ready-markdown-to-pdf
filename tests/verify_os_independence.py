@@ -9,6 +9,8 @@ MD2PDF_CONFIRM_EXEC=0. Exits non-zero if any single assertion breaks.
 Usage:
     python3 tests/verify_os_independence.py --out-dir artifacts/local [--skip-regression]
     python3 tests/verify_os_independence.py --out-dir artifacts/ci --skip-pdf-if-no-tex
+    # CI sandbox (test-os.yml's hardened no-mounts docker run):
+    python3 /repo/tests/verify_os_independence.py --repo-root /repo --out-dir /out --sandbox
 
 Design notes (deviations from the workflow text, deliberate):
   * Checks that only need fence *execution* (1,2,3-warnings,4,5,9) use
@@ -41,6 +43,13 @@ COMPILE_PY = ROOT / "compile.py"
 # OS-torture checks generate their own inputs and are unaffected.
 DOCS = ROOT / "documentation"
 
+# Sandbox mode (set by main() from --sandbox): checkS then ASSERTS containment
+# (outbound network dead, read-only repo unwritable). SANDBOX_REPO_ROOT is the
+# tree checkS probes for the write-block; default = this script's repo root
+# (/repo inside the CI sandbox image).
+SANDBOX_MODE = False
+SANDBOX_REPO_ROOT = ROOT
+
 # Tool detection drives graceful degradation: PDF/HTML assertions need xelatex
 # (+ texlua/dvisvgm for the whiteboard path), but fence EXECUTION happens
 # inside pandoc's Lua filters -- so checks 1-5/9 still run (via --no-render)
@@ -69,6 +78,20 @@ def skip(name, why):
     global SKIPS
     SKIPS += 1
     print(f"[SKIP] {name} -- {why}", flush=True)
+
+
+def snip(s, head=700, tail=500):
+    """Head+tail excerpt of a captured stderr for FAIL details.
+
+    Lua/pandoc errors put the MESSAGE at the head (the traceback follows),
+    while TeX-log diagnostics sit near the tail -- showing only the tail
+    (the old [-300:] habit) hid the actual message in CI (check4's Lua
+    error was invisible for exactly this reason). Keep both ends.
+    """
+    s = s or ""
+    if len(s) <= head + tail:
+        return s
+    return s[:head] + "\n...[snip]...\n" + s[-tail:]
 
 
 def compile_doc(md_path: Path, out_dir: Path, env_extra=None, extra_args=(), timeout=1200):
@@ -111,6 +134,55 @@ def have_html_tools():
 
 
 # ---------------------------------------------------------------------------
+# Check S -- sandbox containment self-test (CI sandbox runs only)
+# ---------------------------------------------------------------------------
+def checkS(root: Path):
+    """Prove the boundary the whole sandbox story depends on (suggestion doc §4).
+
+    Runs ONLY with --sandbox (test-os.yml's hardened no-mounts docker run).
+    The fence probes both containment guarantees from INSIDE the pipeline:
+      (a) outbound network must be dead (--network none)   -> prints NETBLOCKED
+      (b) writes into read-only /repo/config must fail     -> prints FSBLOCKED
+    Markers carry NO underscores: the LaTeX writer's highlighter escapes them
+    (the C\\_OK lesson from CI run #1), and show=false keeps the SOURCE fence
+    -- which literally contains both marker words -- out of the tex, so only
+    the fence's real OUTPUT can satisfy the assertions. If containment is
+    broken, every "never leaves the boundary" claim is void: fail loudly.
+    """
+    if not SANDBOX_MODE:
+        skip("checkS sandbox containment (net+fs)", "--sandbox not passed (CI sandbox only)")
+        return
+    d = root / "checkS"
+    probe = (Path(SANDBOX_REPO_ROOT) / "config" / "__sandbox_probe__.txt").as_posix()
+    md = write(d / "note.md", f'''# Check S
+
+```python {{show=false}}
+import socket
+try:
+    _s = socket.create_connection(("1.1.1.1", 80), timeout=2)
+    _s.close()
+    print("NETOPEN")
+except OSError:
+    print("NETBLOCKED")
+try:
+    with open("{probe}", "w") as _f:
+        _f.write("x")
+    print("FSWRITABLE")
+except OSError:
+    print("FSBLOCKED")
+```
+''')
+    out = d / "out"
+    r = compile_doc(md, out, extra_args=("--no-render",))
+    tex = (out / "note.tex").read_text(encoding="utf-8", errors="replace") if (out / "note.tex").exists() else ""
+    ok = (r.returncode == 0
+          and "NETBLOCKED" in tex and "FSBLOCKED" in tex
+          and "NETOPEN" not in tex and "FSWRITABLE" not in tex)
+    report("checkS sandbox containment (net+fs)", ok,
+           "" if ok else f"rc={r.returncode} net={'NETBLOCKED' in tex} fs={'FSBLOCKED' in tex} err={snip(r.stderr)}")
+
+
+# ---------------------------------------------------------------------------
 # Check 1 -- Python default executable with PYTHON stripped from the env
 # ---------------------------------------------------------------------------
 def check1(root: Path):
@@ -135,7 +207,7 @@ open("c1_marker.txt", "w").write("OK")
           and "OK" in tex
           and (d / "c1_marker.txt").exists())
     report("check1 python-default (PYTHON unset)", ok,
-           "" if ok else f"rc={r.returncode} marker={(d / 'c1_marker.txt').exists()} tex_ok={'OK' in tex} err={r.stderr[-300:]}")
+           "" if ok else f"rc={r.returncode} marker={(d / 'c1_marker.txt').exists()} tex_ok={'OK' in tex} err={snip(r.stderr)}")
 
 
 # ---------------------------------------------------------------------------
@@ -195,7 +267,7 @@ print("x")
     if have_tex():
         ok = ok and (out / "note.pdf").exists()
     report("check3 directory-as-file (no XeLaTeX crash)", ok,
-           "" if ok else f"rc={r.returncode} dropped={'dropped image' in err} imgwarn={'expected image not found' in err} err={err[-300:]}")
+           "" if ok else f"rc={r.returncode} dropped={'dropped image' in err} imgwarn={'expected image not found' in err} err={snip(err)}")
 
 
 # ---------------------------------------------------------------------------
@@ -250,7 +322,7 @@ public class Main {
     tex_ok = ("JAVA_OK:hi" in tex) or ("JAVA\\_OK:hi" in tex)
     ok = (r.returncode == 0 and tex_ok and (d / "java_marker.txt").exists())
     report("check4 multi-class Java fence", ok,
-           "" if ok else f"rc={r.returncode} tex_ok={tex_ok} marker={(d / 'java_marker.txt').exists()} err={r.stderr[-300:]}")
+           "" if ok else f"rc={r.returncode} tex_ok={tex_ok} marker={(d / 'java_marker.txt').exists()} err={snip(r.stderr)}")
 
 
 # ---------------------------------------------------------------------------
@@ -293,7 +365,7 @@ print("SHOULD_NOT_APPEAR")
     bound = 4.0 if platform.system() != "Windows" else 7.0
     ok = r.returncode == 0 and killed and dt < bound
     report("check5 fractional timeout=0.5", ok,
-           "" if ok else f"rc={r.returncode} dt={dt:.1f}s killed={killed} err={err[-300:]}")
+           "" if ok else f"rc={r.returncode} dt={dt:.1f}s killed={killed} err={snip(err)}")
     print(f"       (wall time {dt:.2f}s; bound {bound}s; platform={platform.system()})", flush=True)
 
 
@@ -328,7 +400,7 @@ open("c6_marker.txt", "w").write("OK")
     else:
         ok = ok and (out / "note.tex").exists()
     report("check6 hostile path ($ + spaces), PDF", ok,
-           "" if ok else f"rc={r.returncode} err={r.stderr[-400:]}")
+           "" if ok else f"rc={r.returncode} err={snip(r.stderr)}")
 
     wb_md = write(d / "board.md", '''```yaml
 page-layout: whiteboard_html
@@ -449,7 +521,7 @@ page-layout: whiteboard_html
         stray_nul = (d / "nul").exists() or (out / "nul").exists() or Path("nul").exists()
     ok = r.returncode == 0 and "<svg" in html_text and not stray_nul
     report("check8 whiteboard <svg> + no stray nul", ok,
-           "" if ok else f"rc={r.returncode} svg={'<svg' in html_text} stray_nul={stray_nul} err={r.stderr[-400:]}")
+           "" if ok else f"rc={r.returncode} svg={'<svg' in html_text} stray_nul={stray_nul} err={snip(r.stderr)}")
 
 
 # ---------------------------------------------------------------------------
@@ -500,7 +572,7 @@ int main() {
           and (d / "c_marker.txt").exists() and (d / "cpp_marker.txt").exists()
           and not (d / "md2pdf_cache").exists())
     report("check9 C/C++ with unset MD2PDF_CACHE", ok,
-           "" if ok else f"rc={r.returncode} c_ok={c_ok} cpp_ok={cpp_ok} markers={(d / 'c_marker.txt').exists(), (d / 'cpp_marker.txt').exists()} polluted={(d / 'md2pdf_cache').exists()} err={r.stderr[-300:]}")
+           "" if ok else f"rc={r.returncode} c_ok={c_ok} cpp_ok={cpp_ok} markers={(d / 'c_marker.txt').exists(), (d / 'cpp_marker.txt').exists()} polluted={(d / 'md2pdf_cache').exists()} err={snip(r.stderr)}")
 
 
 # ---------------------------------------------------------------------------
@@ -521,25 +593,48 @@ def run_regressions(out_dir: Path):
         r = compile_doc(doc, out_dir / name.replace(".md", ""), extra_args=args, timeout=1800)
         ok = r.returncode == 0
         report(f"regression {name}" + ("" if have_tex() else " (tex-only)"), ok,
-               "" if ok else f"rc={r.returncode} err={r.stderr[-400:]}")
+               "" if ok else f"rc={r.returncode} err={snip(r.stderr)}")
 
 
 def main():
     ap = argparse.ArgumentParser(description="OS-independence verification suite (test-os-independence pipeline).")
-    ap.add_argument("--out-dir", required=True, help="directory for generated artifacts")
+    ap.add_argument("--out-dir", required=True,
+                    help="directory for generated artifacts AND test documents "
+                         "(one shared tree: compile.py's cwd = the doc dir, and "
+                         "the CI sandbox extracts this tree from its volume)")
+    ap.add_argument("--repo-root", default=None,
+                    help="repo root for the checkS containment probe "
+                         "(default: the root this script lives in; /repo in CI)")
+    ap.add_argument("--work-dir", default=None,
+                    help="optional separate directory for test documents; "
+                         "default: same as --out-dir")
+    ap.add_argument("--sandbox", action="store_true",
+                    help="enable the checkS containment self-test (CI sandbox only)")
     ap.add_argument("--skip-pdf-if-no-tex", action="store_true",
                     help="downgrade PDF/HTML assertions to skips when TeX tools are missing")
     ap.add_argument("--skip-regression", action="store_true", help="skip the regression documents")
     ap.add_argument("--only", default=None, help="comma-separated check names (e.g. check1,check5)")
     args = ap.parse_args()
 
-    root = Path(args.out_dir).resolve()
+    # Sandbox globals for checkS (set before any check runs).
+    global SANDBOX_MODE, SANDBOX_REPO_ROOT
+    SANDBOX_MODE = bool(args.sandbox)
+    if args.repo_root:
+        SANDBOX_REPO_ROOT = Path(args.repo_root).resolve()
+
+    # Documents live under --work-dir when given, else under --out-dir (the CI
+    # sandbox passes only --out-dir /out: a writable named volume where docs,
+    # compile cwd, and artifacts share one tree for clean volume extraction).
+    root = Path(args.work_dir or args.out_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
     print(f"platform={platform.system()} {platform.release()} pandoc={HAVE['pandoc']} "
           f"tex={HAVE['xelatex']} texlua={HAVE['texlua']} dvisvgm={HAVE['dvisvgm']} "
           f"gcc={HAVE['gcc']} gpp={HAVE['g++']} javac={HAVE['javac']} java={HAVE['java']}", flush=True)
 
     checks = [
+        # checkS FIRST: containment is proven before any untrusted fence code
+        # runs inside the sandbox (skips cleanly outside --sandbox mode).
+        ("checkS", checkS),
         ("check1", check1), ("check2", check2), ("check3", check3), ("check4", check4),
         ("check5", check5), ("check6", check6), ("check7", check7), ("check8", check8),
         ("check9", check9),

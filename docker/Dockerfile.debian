@@ -1,0 +1,102 @@
+# syntax=docker/dockerfile:1
+# ============================================================================
+# md2pdf-toolchain (debian variant) -- the OS-independence sandbox image.
+#
+# BASE CHOICE (deliberate deviation from sandbox-suggestion.md's
+# debian:bookworm-slim draft, per that doc's own closing note): the repo's
+# CI containers and the dev host both run TeX Live 2026-era stacks, and
+# pandoc/extra:3.11-debian ALREADY carries TeX Live 2026 (/opt/texlive) plus
+# pandoc 3.11 pinned. Debian bookworm's own TeX Live is 2022 and would need
+# a parallel apt texlive-* stack coexisting with /opt/texlive -- two TeX
+# trees on one PATH is exactly the kind of drift this branch exists to kill.
+#
+# The 2026-12-29 debian repro proved the base image is missing exactly four
+# .sty files (mathtools, newunicodechar, placeins, pgfplots) -> installed
+# below via the image's OWN tlmgr (TL_PACKAGES), NOT Debian's texlive-*
+# packages. check-tex-deps.sh then GATES the build on custom.tex's full
+# mandatory set, so any future template drift fails the image build instead
+# of a test run.
+#
+# markmap note: the suggestion doc's `npm ci` preinstall for
+# config/markmap is omitted -- this branch's compile.py skips the
+# graph/Tree-View step and config/markmap has no package-lock.json here.
+# ============================================================================
+FROM pandoc/extra:3.11-debian
+
+# The empirically-missing TL2026 packages (repro kpsewhich probe, 2026-12-29).
+# Keep in sync with what check-tex-deps.sh reports if custom.tex changes.
+ARG TL_PACKAGES="mathtools newunicodechar placeins pgfplots"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+# ---- 1. Runtimes the fence executors and tools need ------------------------
+# python3(+matplotlib) -> python fences & fingerprint probes
+# gcc/g++             -> C/C++ fences (binaries execute from MD2PDF_CACHE)
+# default-jdk-headless-> java fences (javac present => the 4.2 probe path)
+# nodejs/npm+chromium -> mermaid fences via the mmdc wrapper below
+# fonts-*             -> custom.tex font chains (DejaVu mono for box-drawing,
+#                         Noto CJK for the chinese-simplified babel path)
+# dvisvgm             -> tex-to-html-preprocessor whiteboard SVG conversion
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl \
+      python3 python3-matplotlib \
+      gcc g++ libc6-dev \
+      default-jdk-headless \
+      nodejs npm chromium \
+      fonts-dejavu-core fonts-freefont-ttf fonts-noto-core fonts-noto-cjk \
+      dvisvgm \
+    && rm -rf /var/lib/apt/lists/*
+
+# ---- 2. The exact TeX Live 2026 packages custom.tex needs beyond base -----
+# `update --self` is MANDATORY: the base image's tlmgr is stale (TL rev 79639
+# vs repo 81710 as of 2026-12-29) and tlmgr REFUSES to install anything until
+# its own infrastructure updates (probe-verified: install terminated with
+# "please run tlmgr update --self", then succeeded after it).
+RUN tlmgr update --self && tlmgr install ${TL_PACKAGES}
+
+# ---- 3. Mermaid CLI + headless-Chromium sandbox wrapper --------------------
+# Keeps code-fence-runner.lua untouched: /usr/local/bin/mmdc shadows the npm
+# bin and injects -p /etc/md2pdf/puppeteer-config.json (--no-sandbox etc.),
+# which headless Chromium REQUIRES in containers (report 4.14/X.3).
+RUN mkdir -p /opt/mermaid /etc/md2pdf \
+    && npm --prefix /opt/mermaid install --no-audit --no-fund @mermaid-js/mermaid-cli \
+    && CHROME_BIN="$(command -v chromium || command -v chromium-browser)" \
+    && printf '{\n  "executablePath": "%s",\n  "args": ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]\n}\n' "$CHROME_BIN" \
+       > /etc/md2pdf/puppeteer-config.json \
+    && printf '#!/bin/sh\nexec /opt/mermaid/node_modules/.bin/mmdc -p /etc/md2pdf/puppeteer-config.json "$@"\n' \
+       > /usr/local/bin/mmdc \
+    && chmod 0755 /usr/local/bin/mmdc
+
+# ---- 4. Build-time gates: TeX completeness + required font -----------------
+COPY config/custom.tex /tmp/check/config/custom.tex
+COPY docker/check-tex-deps.sh /tmp/check/check-tex-deps.sh
+RUN chmod +x /tmp/check/check-tex-deps.sh \
+    && /tmp/check/check-tex-deps.sh /tmp/check/config/custom.tex \
+    && fc-list | grep -qi "DejaVu" \
+    && command -v dvisvgm >/dev/null 2>&1 \
+    && command -v xelatex >/dev/null 2>&1 \
+    && command -v texlua >/dev/null 2>&1 \
+    && rm -rf /tmp/check
+
+# ---- 5. Non-root runtime user + sandbox mount points ------------------------
+# /repo is populated READ-ONLY by the thin test image (Dockerfile.run in
+# test-os.yml); /work, /cache, /out are the writable tmpfs/volume targets.
+RUN groupadd --gid 1000 runner \
+    && useradd --uid 1000 --gid 1000 --create-home --home-dir /home/runner --shell /bin/sh runner \
+    && mkdir -p /repo /work /cache /out \
+    && chown 1000:1000 /work /cache /out /home/runner
+
+# Env contract (mirrors compile.bat's exports; MD2PDF_CACHE=/cache is the
+# exec-enabled tmpfs the CI run mounts -- C/C++ binaries live there).
+ENV HOME=/home/runner \
+    XDG_CACHE_HOME=/home/runner/.cache \
+    MPLCONFIGDIR=/home/runner/.config/matplotlib \
+    MD2PDF_CACHE=/cache \
+    MD2PDF_CONFIRM_EXEC=0 \
+    PYTHON=/usr/bin/python3
+
+USER 1000:1000
+WORKDIR /work

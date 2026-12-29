@@ -1,0 +1,77 @@
+# syntax=docker/dockerfile:1
+# ============================================================================
+# md2pdf-toolchain (alpine variant) -- BusyBox / musl STRESS-TEST image.
+#
+# Alpine exists in this matrix for exactly one reason: catch musl + BusyBox
+# differences the debian variant cannot. Empirically proven 2026-12-29:
+# BusyBox v1.37 `timeout` accepts `-k` (so option-only probes pass it) but
+# exits 143 at shell level / 15 as seen through os.execute on a real timeout
+# -- never GNU's 124. The fixed code-fence-runner.lua therefore prefers the
+# Python watchdog tier wherever python3 exists; this image keeps proving the
+# fallback tiers behave.
+#
+# Base: pandoc/extra:3.14-alpine (pandoc 3.14 + TeX Live at /opt/texlive,
+# same layout as the debian base). Package names below are the CI-verified
+# ones from the previous container-based test-os.yml (the alpine install step
+# passed on real runners; a local DNS blip once made apk report them as
+# missing -- they exist on alpine 3.24).
+# ============================================================================
+FROM pandoc/extra:3.14-alpine
+
+# Same empirical TL package list as the debian variant (repro 2026-12-29).
+ARG TL_PACKAGES="mathtools newunicodechar placeins pgfplots"
+
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+# ---- 1. Runtimes -----------------------------------------------------------
+# bash is required by check-tex-deps.sh (arrays + process substitution);
+# musl-dev for gcc builds; PUPPETEER_SKIP_* + system chromium because
+# Puppeteer's bundled Chromium targets glibc and crashes on musl.
+RUN apk add --no-cache \
+      bash python3 py3-matplotlib \
+      gcc g++ musl-dev openjdk17-jdk \
+      nodejs npm chromium \
+      font-dejavu font-noto font-noto-cjk \
+      dvisvgm \
+    # ---- 2. Missing TL packages (same list as debian; update --self is
+    #         MANDATORY -- the base tlmgr is stale and refuses installs
+    #         until its infrastructure updates; probe-verified 2026-12-29) ----
+    && tlmgr update --self \
+    && tlmgr install ${TL_PACKAGES} \
+    # ---- 3. Mermaid CLI + headless-Chromium sandbox wrapper (same as debian) ----
+    && mkdir -p /opt/mermaid /etc/md2pdf \
+    && npm --prefix /opt/mermaid install --no-audit --no-fund @mermaid-js/mermaid-cli \
+    && CHROME_BIN="$(command -v chromium-browser || command -v chromium)" \
+    && printf '{\n  "executablePath": "%s",\n  "args": ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]\n}\n' "$CHROME_BIN" \
+       > /etc/md2pdf/puppeteer-config.json \
+    && printf '#!/bin/sh\nexec /opt/mermaid/node_modules/.bin/mmdc -p /etc/md2pdf/puppeteer-config.json "$@"\n' \
+       > /usr/local/bin/mmdc \
+    && chmod 0755 /usr/local/bin/mmdc
+
+# ---- 4. Build-time gates (TeX completeness; run under bash, not busybox sh) --
+COPY config/custom.tex /tmp/check/config/custom.tex
+COPY docker/check-tex-deps.sh /tmp/check/check-tex-deps.sh
+RUN chmod +x /tmp/check/check-tex-deps.sh \
+    && bash /tmp/check/check-tex-deps.sh /tmp/check/config/custom.tex \
+    && command -v dvisvgm >/dev/null 2>&1 \
+    && command -v xelatex >/dev/null 2>&1 \
+    && command -v texlua >/dev/null 2>&1 \
+    && rm -rf /tmp/check
+
+# ---- 5. Non-root runtime user + sandbox mount points (same layout as debian) --
+RUN addgroup -g 1000 runner \
+    && adduser -D -u 1000 -G runner -h /home/runner -s /bin/sh runner \
+    && mkdir -p /repo /work /cache /out \
+    && chown 1000:1000 /work /cache /out /home/runner
+
+ENV HOME=/home/runner \
+    XDG_CACHE_HOME=/home/runner/.cache \
+    MPLCONFIGDIR=/home/runner/.config/matplotlib \
+    MD2PDF_CACHE=/cache \
+    MD2PDF_CONFIRM_EXEC=0 \
+    PYTHON=/usr/bin/python3
+
+USER 1000:1000
+WORKDIR /work

@@ -2267,37 +2267,42 @@ end
 local function resolve_timeout_mode()
   if TIMEOUT_RESOLVED then return TIMEOUT_MODE end
   TIMEOUT_RESOLVED = true
-  local function try(tool, args)
-    return probe_exit(tool .. " " .. args .. " > " .. NULL_DEV .. " 2>&1") == 0
+  -- [OS-IND CI-FIX 2 / report 4.4 addendum] WATCHDOG FIRST when a Python is
+  -- resolvable. Empirical evidence (BusyBox v1.37 container, 2026-12-29):
+  -- `timeout -k 1 0.5 true` EXITS 0 on BusyBox, so the old gnu-first order
+  -- selected the busybox tool -- which then killed on schedule but exited
+  -- 143 at shell level / 15 as seen through os.execute, never GNU's 124, so
+  -- every timed-out block was misreported as "exited with an error". The
+  -- watchdog is deterministic (exit 124, fractional seconds, process-group
+  -- kill) wherever python3/python exists; gnu/plain are python-less fallbacks.
+  local py = (probe_exit("python3 -V > " .. NULL_DEV .. " 2>&1") == 0) and "python3"
+          or (probe_exit("python -V > " .. NULL_DEV .. " 2>&1") == 0) and "python"
+  if py then
+    local wd = CACHE_DIR .. "/md2pdf_timeout_watchdog.py"
+    if pcall(write_file, wd, TIMEOUT_WATCHDOG_SRC) then
+      TIMEOUT_MODE, TIMEOUT_TOOL, TIMEOUT_PY = "watchdog", "python-watchdog", py
+      return TIMEOUT_MODE
+    end
   end
-  for _, tool in ipairs({ "timeout", "gtimeout" }) do   -- GNU coreutils: -k + fractional seconds
-    if try(tool, "-k 1 0.5 true") then
+  -- GNU tier: BEHAVIOR probe, not just an option probe -- actually time out a
+  -- 2s sleep at 0.5s and require GNU's 124. BusyBox accepts `-k` and exits 0
+  -- for `true`, but returns 143/15 on a real timeout, so option-only probes
+  -- cannot tell the two apart (evidence above). Costs ~0.5s once per startup.
+  for _, tool in ipairs({ "timeout", "gtimeout" }) do
+    if probe_exit(tool .. " -k 1 0.5 sleep 2 > " .. NULL_DEV .. " 2>&1") == 124 then
       TIMEOUT_MODE, TIMEOUT_TOOL = "gnu", tool
-      break
+      return TIMEOUT_MODE
     end
   end
-  if not TIMEOUT_MODE then   -- deterministic watchdog: fractional seconds, exit 124, process-group kill
-    local py = (probe_exit("python3 -V > " .. NULL_DEV .. " 2>&1") == 0) and "python3"
-            or (probe_exit("python -V > " .. NULL_DEV .. " 2>&1") == 0) and "python"
-    if py then
-      local wd = CACHE_DIR .. "/md2pdf_timeout_watchdog.py"
-      if pcall(write_file, wd, TIMEOUT_WATCHDOG_SRC) then
-        TIMEOUT_MODE, TIMEOUT_TOOL, TIMEOUT_PY = "watchdog", "python-watchdog", py
-      end
+  -- BusyBox last resort (integer clamp; exit codes mapped in execute() below)
+  for _, tool in ipairs({ "timeout", "gtimeout" }) do
+    if probe_exit(tool .. " 1 true > " .. NULL_DEV .. " 2>&1") == 0 then
+      TIMEOUT_MODE, TIMEOUT_TOOL = "plain", tool
+      return TIMEOUT_MODE
     end
   end
-  if not TIMEOUT_MODE then   -- BusyBox last resort (integer clamp; exit-code caveat documented)
-    for _, tool in ipairs({ "timeout", "gtimeout" }) do
-      if try(tool, "1 true") then
-        TIMEOUT_MODE, TIMEOUT_TOOL = "plain", tool
-        break
-      end
-    end
-  end
-  if not TIMEOUT_MODE then
-    TIMEOUT_MODE = "none"
-    warn("no timeout tool found (GNU timeout/gtimeout or python3); code blocks will run untimed")
-  end
+  TIMEOUT_MODE = "none"
+  warn("no timeout tool found (python3/python or GNU timeout/gtimeout); code blocks will run untimed")
   return TIMEOUT_MODE
 end
 
@@ -2350,8 +2355,11 @@ local function execute(cmd, timeout_sec, prefix)    -- -> success, exit code, ti
     end
     local a, _, c = os.execute(wrapped)
     code = (a == true) and 0 or (type(a) == "number" and a or c)
-    if mode == "plain" and (code == 137 or code == 143) then
-      code = 124   -- non-GNU timeout may report the child's signal-death status instead of 124
+    if mode == "plain" and (code == 137 or code == 143 or code == 15) then
+      code = 124   -- BusyBox empirically reports 143 (shell view) / 15 (raw
+                   -- SIGTERM via os.execute) on timeout instead of GNU's 124.
+                   -- Caveat: a program dying of SIGTERM on its own is misread
+                   -- as a timeout -- accepted for this python-less last tier.
     end
   end
 
@@ -2369,12 +2377,19 @@ end
 -- one fresh execution; returns { ok, out, err, figs }
 local function run_fresh(el, spec, exe, name)
   local prefix = CACHE_DIR .. "/" .. name
+  -- [OS-IND CI-FIX 1 / report 4.16] purge BEFORE spec.script_file: for java
+  -- fences script_file CREATES <prefix>_java, and purge(name) deletes every
+  -- fence_<hash>_* entry -- on POSIX remove_tree's final os.remove deletes
+  -- the EMPTY directory (Windows os.remove cannot, which masked this bug
+  -- there), so the later write_file(scriptf) crashed the whole build with
+  -- "No such file or directory" on every Linux java run. Purging first is
+  -- also the semantically correct order: clear stale artifacts, then create.
+  purge(name)
   local codef = prefix .. "_code." .. spec.ext
   local scriptf = spec.script_file and spec.script_file(prefix, el.text) or (prefix .. "_run." .. spec.ext)
   local outf, errf, rawdeps = prefix .. ".out", prefix .. ".err", prefix .. ".rawdeps"
   local rawwrites = prefix .. ".rawwrites"
 
-  purge(name)
   write_file(codef, el.text)
   local script_content
   if type(spec.template) == "function" then

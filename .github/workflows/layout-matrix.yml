@@ -1,0 +1,278 @@
+# ============================================================================
+# Page-Layout Matrix -- test-os-independence branch
+#
+# Compiles every tests/cases/test_caseN.md (8 renamed copies of the clean files
+# from Agent\txt_md; see tests/cases/manifest.json) under all 5 page-layout
+# variants from Agent/page-layouts.txt + the empty/A4 default:
+#     a4 | presentation | whiteboard | whiteboard_html_cdn | whiteboard_html_offline
+# on 4 OS targets = 8 x 5 x 4 = 160 compiles, orchestrated by
+# tests/run_layout_matrix.py (which writes report.json / summary.txt per OS).
+#
+# Linux Debian & Alpine reuse the hardened COPY-only no-mounts sandbox and the
+# GHCR toolchain images proven in test-os.yml: /repo is root-owned read-only,
+# outputs travel via a named volume extracted by a separate trusted alpine
+# container, and the fence code runs with --network none.
+# macOS (Intel) & Windows run NATIVE with TeX installed (Windows via TinyTeX),
+# so PDF/HTML layouts genuinely render on all 4 OSes. Windows' TeX-free
+# property in test-os.yml is left unchanged -- this is its own workflow.
+# ============================================================================
+
+name: Page-Layout Matrix (8 cases x 5 layouts x 4 OS)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [test-os-independence]
+
+permissions:
+  contents: read
+  packages: read        # GHCR pull token for the toolchain images
+
+env:
+  CI: "true"
+
+jobs:
+  # --------------------------------------------------------------------------
+  # Linux sandbox: debian (glibc/GNU) + alpine (musl/BusyBox), both using the
+  # same hardened no-mounts runner as the OS-independence suite. /cache and
+  # /work tmpfs are exec-enabled (C/C++ fences + the timeout watchdog script
+  # execute out of MD2PDF_CACHE); /tmp and /home/runner are noexec. Sizes are
+  # raised to 2g here because 8 large documents share one fence cache.
+  # --------------------------------------------------------------------------
+  linux-sandbox:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [debian, alpine]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR (pull credentials)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull toolchain image
+        run: |
+          # GHCR/OCI refs MUST be lowercase; github.repository_owner is
+          # "Thunderock7777". Fallback builds locally on a first-push bootstrap.
+          OWNER_LC="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          IMG="ghcr.io/${OWNER_LC}/md2pdf-toolchain-${{ matrix.variant }}:latest"
+          docker pull "$IMG" || {
+            echo "::warning::GHCR image not found -- building locally"
+            docker build -f "docker/Dockerfile.${{ matrix.variant }}" -t "$IMG" .
+          }
+          echo "TOOLCHAIN_IMAGE=$IMG" >> "$GITHUB_ENV"
+
+      - name: Build thin copy-mode test image (read-only /repo)
+        run: |
+          # COPY-only sandbox: zero -v host mounts for /repo. pandoc/extra
+          # bases set ENTRYPOINT ["pandoc"], so ENTRYPOINT [] is mandatory or
+          # `docker run ... python3 /repo/tests/...` invokes pandoc instead.
+          cat << 'EOF' > /tmp/Dockerfile.run
+          ARG BASE_IMAGE
+          FROM ${BASE_IMAGE}
+          ENTRYPOINT []
+          USER root
+          COPY --chown=0:0 . /repo
+          RUN chmod -R a-w,a+rX /repo
+          USER 1000:1000
+          WORKDIR /work
+          EOF
+          docker build \
+            --build-arg "BASE_IMAGE=${TOOLCHAIN_IMAGE}" \
+            -f /tmp/Dockerfile.run \
+            -t "md2pdf-layout-test:${{ matrix.variant }}" .
+
+      - name: Run layout matrix inside hardened no-mounts sandbox
+        run: |
+          mkdir -p "artifacts/layout-${{ matrix.variant }}"
+          VOL="md2pdf-layout-out-${{ matrix.variant }}"
+          docker volume create "$VOL" >/dev/null
+          set +e
+          docker run --rm \
+            --name "md2pdf-layout-${{ matrix.variant }}" \
+            --network none \
+            --read-only \
+            --init \
+            --user 1000:1000 \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            --memory=6g --cpus=2 --pids-limit=256 --shm-size=512m \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,uid=1000,gid=1000,mode=0700,size=512m \
+            --tmpfs /home/runner:rw,noexec,nosuid,nodev,uid=1000,gid=1000,mode=0700,size=256m \
+            --tmpfs /cache:rw,exec,nosuid,nodev,uid=1000,gid=1000,mode=0700,size=2g \
+            --tmpfs /work:rw,exec,nosuid,nodev,uid=1000,gid=1000,mode=0700,size=2g \
+            -v "${VOL}:/out:rw" \
+            -e HOME=/home/runner \
+            -e XDG_CACHE_HOME=/cache \
+            -e MPLCONFIGDIR=/home/runner/.config/matplotlib \
+            -e MD2PDF_CACHE=/cache \
+            -e MD2PDF_CONFIRM_EXEC=0 \
+            "md2pdf-layout-test:${{ matrix.variant }}" \
+            python3 /repo/tests/run_layout_matrix.py \
+              --cases-dir /repo/tests/cases --work-dir /work/cases \
+              --out-dir /out --cache-dir /cache
+          RC=$?
+          set -e
+          # Extract report + generated PDFs/HTMLs even on failure, via a
+          # SEPARATE trusted alpine copy container (zero untrusted code here).
+          docker run --rm \
+            -v "${VOL}:/src:ro" \
+            -v "${{ github.workspace }}/artifacts/layout-${{ matrix.variant }}:/dst:rw" \
+            alpine:3.21 sh -c 'cp -a /src/. /dst/ 2>/dev/null || true'
+          docker volume rm "$VOL" >/dev/null || true
+          exit $RC
+
+      - name: Upload outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layout-matrix-linux-${{ matrix.variant }}
+          path: artifacts/layout-${{ matrix.variant }}
+
+  # --------------------------------------------------------------------------
+  # Native macOS (Intel pool -- macos-latest/arm64 has capacity shortages).
+  # Toolchain identical to test-os.yml's green macOS job: prebuilt Pandoc 3.11
+  # zip + prebuilt Temurin 17 tarball + basictex cask (ZERO Homebrew formula
+  # builds), then tlmgr packages incl. tikzfill/pdfcol (tcbskins/tcbbreakable
+  # deps absent from BasicTeX) plus hyperref/bookmark (custom.tex unguarded).
+  # --------------------------------------------------------------------------
+  macos:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Pandoc 3.11 (prebuilt binary, no Homebrew build)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ARCH="$(uname -m)"
+          mkdir -p /tmp/pandoc
+          gh release download 3.11 --repo jgm/pandoc \
+            --pattern "*-${ARCH}-macOS.zip" --dir /tmp/pandoc
+          unzip -q /tmp/pandoc/*.zip -d /tmp/pandoc
+          PANDOC_FILE="$(find /tmp/pandoc -type f \( -path '*/bin/pandoc' -o -name 'pandoc' \) | head -n 1)"
+          echo "$(dirname "$PANDOC_FILE")" >> "$GITHUB_PATH"
+
+      - name: Verify Pandoc
+        run: pandoc --version | head -1
+
+      - name: Install BasicTeX (cask) and JDK 17 (prebuilt Temurin)
+        shell: bash
+        run: |
+          brew install --cask basictex
+          echo "/Library/TeX/texbin" >> "$GITHUB_PATH"
+          if command -v javac >/dev/null 2>&1; then
+            echo "javac already on PATH: $(javac -version 2>&1)"
+          else
+            curl -fsSL -o /tmp/temurin17.tar.gz \
+              "https://api.adoptium.net/v3/binary/latest/17/ga/mac/x64/jdk/hotspot/normal/eclipse"
+            mkdir -p /tmp/temurin17
+            tar -xzf /tmp/temurin17.tar.gz -C /tmp/temurin17 --strip-components=1
+            JAVA_HOME_DIR="$(find /tmp/temurin17 -maxdepth 3 -type d -name Home | head -n 1)"
+            echo "$JAVA_HOME_DIR/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Install BasicTeX packages required by custom.tex
+        run: |
+          sudo /Library/TeX/texbin/tlmgr update --self
+          sudo /Library/TeX/texbin/tlmgr install \
+            tcolorbox physics pgfplots siunitx cancel mhchem chemfig \
+            circuitikz listings enumitem adjustbox booktabs multirow \
+            footnotehyper newunicodechar xurl fvextra dvisvgm \
+            mathtools placeins tikzfill pdfcol hyperref bookmark \
+            collection-fontsrecommended
+          for f in tikzfill.image.sty pdfcol.sty hyperref.sty bookmark.sty; do
+            /Library/TeX/texbin/kpsewhich "$f" >/dev/null || {
+              echo "::error::TeX file missing after tlmgr install: $f"; exit 1; }
+          done
+
+      - name: Set up Python venv with matplotlib and warm its font cache
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install matplotlib
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          mkdir -p "${RUNNER_TEMP}/mplconfig"
+          MPLCONFIGDIR="${RUNNER_TEMP}/mplconfig" python3 -c "import matplotlib.font_manager"
+          echo "MPLCONFIGDIR=${RUNNER_TEMP}/mplconfig" >> "$GITHUB_ENV"
+
+      - name: Run layout matrix (native macOS)
+        run: |
+          python3 tests/run_layout_matrix.py \
+            --cases-dir tests/cases --work-dir "${RUNNER_TEMP}/cases" \
+            --out-dir artifacts/layout-macos --cache-dir "${RUNNER_TEMP}/md2pdf_cache"
+
+      - name: Upload outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layout-matrix-macos
+          path: artifacts/layout-macos
+
+  # --------------------------------------------------------------------------
+  # Native Windows WITH TeX (TinyTeX full prebuilt bundle + explicit tlmgr
+  # packages) so PDF/HTML layouts genuinely compile here too. test-os.yml's
+  # Windows job stays TeX-free on purpose; this separate job does not change it.
+  # --------------------------------------------------------------------------
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Pandoc 3.11 and matplotlib
+        shell: pwsh
+        run: |
+          # Pin pandoc 3.11 like the dev host and the other three OS jobs.
+          Invoke-WebRequest -Uri "https://github.com/jgm/pandoc/releases/download/3.11/pandoc-3.11-windows-x86_64.zip" -OutFile pandoc.zip
+          Expand-Archive pandoc.zip -DestinationPath C:\pandoc
+          "$((Get-ChildItem C:\pandoc -Directory)[0].FullName)" | Out-File -FilePath $env:GITHUB_PATH -Append
+          py -3 -m pip install matplotlib
+
+      - name: Install TinyTeX (full prebuilt TeX Live, adds tlmgr to PATH)
+        uses: r-lib/actions/setup-tinytex@v2
+        env:
+          TINYTEX_INSTALLER: TinyTeX
+
+      - name: Install TeX packages required by custom.tex and all 5 layouts
+        shell: pwsh
+        run: |
+          tlmgr update --self
+          # Explicit union of custom.tex's \usepackage declarations (guarded
+          # and unguarded) and the \usepackage[most]{tcolorbox} dependency
+          # closure, incl. tikzfill/pdfcol which BasicTeX taught us to expect.
+          # Already-installed packages are no-ops. dvisvgm is required by
+          # whiteboard_html (tex-to-html-preprocessor.lua).
+          $pkgs = @(
+            "amsmath", "amssymb", "amsthm", "bm", "fontspec", "xcolor",
+            "etoolbox", "microtype", "parskip", "babel-english", "geometry",
+            "fancyhdr", "graphics", "tools", "caption", "float",
+            "hyperref", "bookmark", "xparse", "environ", "refcount",
+            "makeidx", "iftex", "ifluatex", "verbatim",
+            "mathtools", "placeins", "tcolorbox", "tikzfill", "pdfcol",
+            "pgfplots", "circuitikz", "physics", "siunitx", "cancel",
+            "mhchem", "chemfig", "listings", "enumitem", "adjustbox",
+            "booktabs", "multirow", "footnotehyper", "newunicodechar",
+            "xurl", "fvextra", "algorithm", "algpseudocode", "subcaption",
+            "zref", "pgfplotstable", "tikz-cd", "dvisvgm",
+            "collection-fontsrecommended"
+          )
+          tlmgr install @pkgs
+
+      - name: Run layout matrix (native Windows, TinyTeX)
+        shell: pwsh
+        run: |
+          py -3 tests\run_layout_matrix.py `
+            --cases-dir tests\cases --work-dir "$env:RUNNER_TEMP\cases" `
+            --out-dir artifacts\layout-windows --cache-dir "$env:RUNNER_TEMP\md2pdf_cache"
+
+      - name: Upload outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layout-matrix-windows
+          path: artifacts/layout-windows

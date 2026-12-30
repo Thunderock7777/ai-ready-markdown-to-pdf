@@ -32,9 +32,12 @@ nobody mistakes their absence for a bug):
     explicit notification naming the missing resource -- never silent
     degradation and never an auto-install attempt (which is impossible in
     the --network none, read-only sandbox anyway).
-  * the markmap graph payload (Tree View) node step -- compile.bat:375-394.
-    html-collapsible-boxes.lua skips the bundle gracefully when
-    MD2PDF_GRAPH_JSON is unset (report section 8).
+  * the markmap graph payload (Tree View + TOC) -- NOW BUILT for whiteboard_html
+    via build_markmap_graph() (compile.bat:372-394): pandoc + graph-markdown-
+    extractor -> graph.md, then `node build-graph.js` -> the MD2PDF_GRAPH_JSON
+    payload that html-collapsible-boxes.lua gates BOTH the TOC drawer and the
+    Tree View behind. Degrades gracefully (warn, no tree) when node / node_modules
+    are absent, so a missing npm install never breaks the compile.
   * pause / color / multi-input PDF naming niceties.
 
 ENVIRONMENT CONTRACT (same invariants compile.bat establishes)
@@ -257,8 +260,10 @@ def whiteboard_html(tex_out: Path, stem: str, work: Path, out_dir: Path,
     CDN vs embedded branch mirrors compile.bat:395-399: the "%% HTML_ASSETS:
     cdn" marker (written by the template when html-assets: cdn) selects the
     mathjax-CDN-only build; otherwise resources + latex.css are embedded.
-    The markmap graph payload step (compile.bat:375-394) is skipped on
-    purpose -- see module docstring SCOPE.
+    The markmap Tree View / TOC payload (compile.bat:372-394) is built by
+    build_markmap_graph() in main() before this call and handed down via env
+    (MD2PDF_GRAPH_JSON / MD2PDF_GRAPH_VENDOR); it degrades to no-tree if the
+    node prerequisites are missing.
     """
     html_tex = work / (stem + "_html.tex")
     pre = CONFIG / "tex-to-html-preprocessor.lua"
@@ -287,6 +292,65 @@ def whiteboard_html(tex_out: Path, stem: str, work: Path, out_dir: Path,
     if r.returncode != 0 or not html_out.exists():
         fail("HTML creation failed")
     return html_out
+
+
+def build_markmap_graph(inputs, work: Path, tex_text: str, env: dict, cwd: Path) -> dict:
+    """Build the markmap Tree View / TOC payload (compile.bat:372-394).
+
+    html-collapsible-boxes.lua gates BOTH the TOC drawer and the Tree View
+    behind MD2PDF_GRAPH_JSON (load_graph_bundle -> `if graph_bundle then`), so
+    without this payload the whiteboard HTML has neither. Returns the env
+    additions {MD2PDF_GRAPH_JSON[, MD2PDF_GRAPH_VENDOR]}.
+
+    Steps (OS-independent: node + pandoc are cross-platform):
+      1. pandoc with markdown-normalizer + graph-markdown-extractor -> graph.md
+         (the code-fence-runner is deliberately NOT applied -- the tree is
+         structural; fences already ran in the main pass and are cached).
+      2. `node build-graph.js graph.md payload [vendor]` -> gzipped markmap
+         payload (+ offline vendor bundle; vendor skipped for cdn assets,
+         mirroring compile.bat:380-384).
+
+    Degrades GRACEFULLY to {} (no Tree View, no error) when node / build-graph.js
+    / the extractor / node_modules are absent or the build fails -- exactly
+    compile.bat's "continuing without Tree View" behaviour, so a missing npm
+    install never breaks the compile.
+    """
+    out = {}
+    build_js = CONFIG / "markmap" / "build-graph.js"
+    graph_filter = CONFIG / "graph-markdown-extractor.lua"
+    mm_view = (CONFIG / "markmap" / "node_modules" / "markmap-view"
+               / "dist" / "browser" / "index.js")
+    # Prereqs mirror compile.bat:375-377; any miss -> no tree (never fatal).
+    if (shutil.which("node") is None or not build_js.is_file()
+            or not graph_filter.is_file() or not mm_view.is_file()):
+        return out
+    cdn = "%% HTML_ASSETS: cdn" in tex_text
+    graph_md = work / "graph.md"
+    payload = work / "graph_payload.json"
+    vendor = work / "graph_vendor.json"
+    pandoc_inputs = [str(Path(p).resolve()) for p in inputs]
+    r = run_quiet(
+        ["pandoc", *pandoc_inputs,
+         "-f", "markdown-yaml_metadata_block-simple_tables-raw_tex",
+         "--lua-filter", str(CONFIG / "markdown-normalizer.lua"),
+         "--lua-filter", str(graph_filter),
+         "-t", "html", "-o", str(graph_md)], cwd, env)
+    if r.returncode != 0 or not graph_md.is_file():
+        print("[compile.py] WARN: markmap graph.md extraction failed; "
+              "continuing without Tree View.", file=sys.stderr)
+        return out
+    cmd = ["node", str(build_js), str(graph_md), str(payload)]
+    if not cdn:
+        cmd.append(str(vendor))
+    r = run_quiet(cmd, cwd, env)
+    if r.returncode != 0 or not payload.is_file():
+        print("[compile.py] WARN: markmap tree build failed; "
+              "continuing without Tree View.", file=sys.stderr)
+        return out
+    out["MD2PDF_GRAPH_JSON"] = str(payload)
+    if not cdn and vendor.is_file():
+        out["MD2PDF_GRAPH_VENDOR"] = str(vendor)
+    return out
 
 
 def main() -> None:
@@ -398,6 +462,10 @@ def main() -> None:
         if "WHITEBOARD_HTML_LAYOUT" in tex_text:
             if shutil.which("texlua") is None or shutil.which("xelatex") is None:
                 fail("whiteboard_html layout requires texlua and xelatex on PATH")
+            # markmap Tree View + TOC payload (compile.bat:372-394). Both are
+            # gated behind MD2PDF_GRAPH_JSON; build_markmap_graph degrades to {}
+            # (no tree, no error) when node/node_modules are absent.
+            env.update(build_markmap_graph(args.inputs, work, tex_text, env, cwd))
             html_out = whiteboard_html(tex_out, first.stem, work, out_dir, cwd, env, Path(cache))
             print(f"HTML  : {html_out}")
         else:

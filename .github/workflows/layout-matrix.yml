@@ -210,6 +210,15 @@ jobs:
             /Library/TeX/texbin/kpsewhich "$f" >/dev/null || {
               echo "::error::TeX file missing after tlmgr install: $f"; exit 1; }
           done
+          # FandolSong: custom.tex's CJK \babelfont chain probes
+          # \IfFontExistsTF{FandolSong} BEFORE SimSun (SimSun false-positives on
+          # macOS CoreText and aborts under -halt-on-error). TL2026 tlnet removed
+          # the `fandol` package, so install the real OTF (GPL-3.0,
+          # Yixf-Self/fandol-fonts; verified 200 OK, 5,264,252 bytes) into the
+          # system font dir where CoreText resolves the family name -- the same
+          # mechanism XeTeX uses for Windows system fonts (CascadiaMono.ttf).
+          sudo curl -fsSL -o /Library/Fonts/FandolSong-Regular.otf \
+            "https://raw.githubusercontent.com/Yixf-Self/fandol-fonts/master/FandolSong-Regular/FandolSong-Regular.otf"
 
       - name: Set up Python venv (matplotlib + scipy) and warm font cache
         run: |

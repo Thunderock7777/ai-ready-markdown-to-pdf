@@ -104,3 +104,5 @@ tests/agent_suites/
 /AGENTS.md
 /.ignore
 export_repo.py
+# Local CI report.json copies kept at the root for diagnostics (user files).
+/report*.json

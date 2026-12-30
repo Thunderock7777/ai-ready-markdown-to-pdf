@@ -64,7 +64,7 @@
 %  LIMITATIONS
 %   Engine    XeLaTeX only (fontspec); pdfLaTeX / LuaLaTeX will not work.
 %   Fonts     Babel multilingual font mapping handles Bengali (Kalpurush/Nirmala UI), Devanagari
-%             (Nirmala UI/FreeSerif), and CJK (Microsoft YaHei/FandolSong) via \babelfont.
+%             (Nirmala UI/FreeSerif), and CJK (Microsoft YaHei/FandolSong/SimSun) via \babelfont.
 %   Packages  the "loaded if installed" packages are skipped silently; their commands then fail
 %             with "undefined control sequence".  newunicodechar.sty is needed for ALL Unicode
 %             mappings above.  pgfplots 1.18 or newer is needed (compat setting).
@@ -233,12 +233,15 @@ $endif$
     \IfFontExistsTF{FreeSerif}{\babelfont[bengali]{rm}{FreeSerif}}{}}}
 \IfFontExistsTF{Nirmala UI}{\babelfont[hindi]{rm}{Nirmala UI}}{%
   \IfFontExistsTF{FreeSerif}{\babelfont[hindi]{rm}{FreeSerif}}{}}
-% SimSun branch removed: on macOS its \IfFontExistsTF probe false-positives
-% (CoreText substitution) and XeTeX then fails loading a nonexistent TeX font
-% named SimSun, which -halt-on-error turns fatal even for CJK-free documents.
-% Microsoft YaHei (Windows) and FandolSong (TeX Live, where present) remain.
+% FandolSong probed BEFORE SimSun: on macOS \IfFontExistsTF{SimSun}
+% false-positives (CoreText substitution) and XeTeX then fails loading a
+% nonexistent TeX font named SimSun, fatal under -halt-on-error. FandolSong is
+% installed on the macOS runner (layout-matrix.yml), so the chain resolves
+% there; SimSun stays for Windows hosts lacking Microsoft YaHei. All three
+% fallbacks are preserved -- only the probe order changed.
 \IfFontExistsTF{Microsoft YaHei}{\babelprovide[import]{chinese-simplified}\babelfont[chinese-simplified]{rm}{Microsoft YaHei}}{%
-  \IfFontExistsTF{FandolSong}{\babelprovide[import]{chinese-simplified}\babelfont[chinese-simplified]{rm}{FandolSong}}{}}
+  \IfFontExistsTF{FandolSong}{\babelprovide[import]{chinese-simplified}\babelfont[chinese-simplified]{rm}{FandolSong}}{%
+    \IfFontExistsTF{SimSun}{\babelprovide[import]{chinese-simplified}\babelfont[chinese-simplified]{rm}{SimSun}}{}}}
 \setlength{\emergencystretch}{3em}      % fewer overfull lines
 \IfFileExists{setspace.sty}{\usepackage{setspace}\setstretch{1.25}}{\linespread{1.25}\selectfont}
 \setlength{\lineskiplimit}{2pt}

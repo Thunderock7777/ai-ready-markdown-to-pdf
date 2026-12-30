@@ -205,7 +205,7 @@ jobs:
             circuitikz listings enumitem adjustbox booktabs multirow \
             footnotehyper newunicodechar xurl fvextra dvisvgm \
             mathtools placeins tikzfill pdfcol hyperref bookmark \
-            collection-fontsrecommended noto
+            collection-fontsrecommended noto fandol
           for f in tikzfill.image.sty pdfcol.sty hyperref.sty bookmark.sty; do
             /Library/TeX/texbin/kpsewhich "$f" >/dev/null || {
               echo "::error::TeX file missing after tlmgr install: $f"; exit 1; }

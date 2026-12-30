@@ -234,8 +234,8 @@ $endif$
 \IfFontExistsTF{Nirmala UI}{\babelfont[hindi]{rm}{Nirmala UI}}{%
   \IfFontExistsTF{FreeSerif}{\babelfont[hindi]{rm}{FreeSerif}}{}}
 \IfFontExistsTF{Microsoft YaHei}{\babelprovide[import]{chinese-simplified}\babelfont[chinese-simplified]{rm}{Microsoft YaHei}}{%
-  \IfFontExistsTF{SimSun}{\babelprovide[import]{chinese-simplified}\babelfont[chinese-simplified]{rm}{SimSun}}{%
-    \IfFontExistsTF{FandolSong}{\babelprovide[import]{chinese-simplified}\babelfont[chinese-simplified]{rm}{FandolSong}}{}}}
+  \IfFontExistsTF{FandolSong}{\babelprovide[import]{chinese-simplified}\babelfont[chinese-simplified]{rm}{FandolSong}}{%
+    \IfFontExistsTF{SimSun}{\babelprovide[import]{chinese-simplified}\babelfont[chinese-simplified]{rm}{SimSun}}{}}}
 \setlength{\emergencystretch}{3em}      % fewer overfull lines
 \IfFileExists{setspace.sty}{\usepackage{setspace}\setstretch{1.25}}{\linespread{1.25}\selectfont}
 \setlength{\lineskiplimit}{2pt}

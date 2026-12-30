@@ -2340,9 +2340,28 @@
 
         var extraStyle = document.createElementNS('http://www.w3.org/2000/svg', 'style');
         var katexStyleEl = document.getElementById('wbMarkmapKatex');
+        // The nodebox border/background/padding/radius live in .wb-mm-node
+        // (latex.css), which is NOT part of this standalone SVG. cloneNode keeps
+        // the class but not the computed CSS, so without injecting the rule the
+        // boxes vanish and only the text color survives (the reported bug). Pull
+        // the live rule's text from the embedded stylesheet (same-origin ->
+        // cssRules readable); per-sheet try/catch so a blocked sheet can't abort
+        // the rest, and no hardcoding of latex.css (stays in sync automatically).
+        var nodeBoxCss = '';
+        for (var si = 0; si < document.styleSheets.length; si++) {
+          var srs = null;
+          try { srs = document.styleSheets[si].cssRules; } catch (e) { continue; }
+          if (!srs) continue;
+          for (var ri = 0; ri < srs.length; ri++) {
+            if (srs[ri].selectorText === '.wb-mm-node' && srs[ri].style) {
+              nodeBoxCss += '.wb-mm-node{' + srs[ri].style.cssText + '}\n';
+            }
+          }
+        }
         extraStyle.textContent =
           (mm.getStyleContent ? mm.getStyleContent() : '') +
           '\nsvg.markmap, svg { --markmap-circle-open-bg: ' + bgCol + '; --markmap-text-color: ' + fgCol + '; color: ' + fgCol + '; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }\n' +
+          nodeBoxCss +
           '.markmap-foreign, .markmap-foreign > div, .wb-mm-node { color: ' + fgCol + ' !important; }\n' +
           (katexStyleEl ? katexStyleEl.textContent : '');
         clone.insertBefore(extraStyle, bgRect.nextSibling);

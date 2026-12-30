@@ -195,8 +195,13 @@ $endif$
 \theoremstyle{remark}
 \newtheorem*{remark}{Remark}
 
-% htmlsvg safety net environment for HTML vector fidelity (native passthrough in PDF)
-\newenvironment{htmlsvg}{}{}
+% htmlsvg safety net environment for HTML vector fidelity. PDF: a native
+% passthrough that centers the fence content as a whole with a little vertical
+% padding. The whiteboard-HTML path strips these \begin/\end{htmlsvg} markers
+% and converts the body to SVG instead (tex-to-html-preprocessor.lua), and
+% pandoc ignores a \newenvironment in the preamble -- so this centering/padding
+% never reaches the HTML output; it is PDF-only.
+\newenvironment{htmlsvg}{\begin{center}\vspace{0.6em}}{\vspace{0.6em}\end{center}}
 
 % ----------------------------------------------------------------- Fonts
 \usepackage[no-math]{fontspec}

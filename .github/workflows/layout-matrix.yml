@@ -219,6 +219,25 @@ jobs:
           # mechanism XeTeX uses for Windows system fonts (CascadiaMono.ttf).
           sudo curl -fsSL -o /Library/Fonts/FandolSong-Regular.otf \
             "https://raw.githubusercontent.com/Yixf-Self/fandol-fonts/master/FandolSong-Regular/FandolSong-Regular.otf"
+          # Noto Sans: test_case2's latex_unv fence carries an UNGUARDED
+          # \newfontfamily\RegressionSans{Noto Sans} (hoisted into the preamble).
+          # fontspec on macOS resolves family names through CoreText, which only
+          # sees SYSTEM fonts -- the `tlmgr install noto` above drops
+          # NotoSans-Regular.ttf into the TeX tree, which CoreText cannot see, so
+          # the fence aborts under -halt-on-error (run #22: test_case2.tex:888
+          # "The font Noto Sans cannot be found" -> "No pages of output", the sole
+          # cause of the 3 test_case2 PDF-layout failures). Register the family
+          # system-wide by copying the file tlmgr already placed in the tree into
+          # /Library/Fonts -- the same mechanism as FandolSong above. One Regular
+          # face is enough: fontspec resolves the family from it and falls back
+          # for other weights. kpsewhich locates it (verified: the noto package
+          # ships fonts/truetype/google/noto/NotoSans-Regular.ttf); hard-fail if
+          # absent, mirroring the validation loop above.
+          NOTO_SRC="$(/Library/TeX/texbin/kpsewhich NotoSans-Regular.ttf)"
+          if [ -z "$NOTO_SRC" ]; then
+            echo "::error::NotoSans-Regular.ttf not found in TeX tree after 'tlmgr install noto'"; exit 1
+          fi
+          sudo cp "$NOTO_SRC" /Library/Fonts/NotoSans-Regular.ttf
 
       - name: Set up Python venv (matplotlib + scipy) and warm font cache
         run: |

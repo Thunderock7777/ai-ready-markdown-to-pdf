@@ -48,6 +48,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -178,18 +179,32 @@ def main():
             expected = case_out / f"test_case{num}{expected_suffix}"
             size = expected.stat().st_size if expected.is_file() else 0
             ok = rc == 0 and size > 0
-            # Surface compile.py's honest missing-resource notification (or the
-            # first TeX `!` error line) in the CI log itself: the last 400 chars
-            # of a XeLaTeX failure are just the memory dump, which previously
-            # hid the real cause (e.g. "File `siunitx.sty' not found").
-            notice = next((ln.strip() for ln in err.splitlines()
-                           if ln.startswith("[compile.py] MISSING TEX RESOURCE:")), "")
-            bang = notice or next((ln.strip() for ln in err.splitlines()
-                                   if ln.startswith("! ")), "")
+            # Surface compile.py's honest missing-resource notification OR the
+            # first real TeX error line in BOTH the CI log and report.json (the
+            # new "error" field). Two format traps made the old grep miss every
+            # failure (verified against a synthetic -file-line-error compile):
+            #   * compile.py's fail() prefixes the whole message with
+            #     "[compile.py] ERROR: ", so the MISSING TEX marker sits
+            #     MID-line, never at the start -> match with `in`, not startswith.
+            #   * compile.py passes -file-line-error, so TeX errors render as
+            #     "path/file.tex:12: Undefined control sequence." with NO leading
+            #     "! " -> a startswith("! ") grep misses them. compile.bat's own
+            #     :PDF_FAILED grep (compile.bat:287) is the proven pattern --
+            #     \.tex:<digits>: OR ^! -- mirrored here (broadened to any TeX
+            #     file extension). Without this the real cause hides behind the
+            #     -vv xdvipdfmx font dump that fills stderr_tail.
+            err_lines = err.splitlines()
+            notice = next((ln.strip() for ln in err_lines
+                           if "MISSING TEX RESOURCE:" in ln), "")
+            tex_err = next((ln.strip() for ln in err_lines
+                            if ln.startswith("! ")
+                            or re.search(r"\.[A-Za-z]{2,5}:\d+: ", ln)), "")
+            bang = notice or tex_err
             results.append({
                 "case": src.name, "layout": layout, "ok": ok, "rc": rc,
                 "expected_output": expected.name, "bytes": size,
                 "seconds": round(dt, 2),
+                "error": "" if ok else bang,
                 "stderr_tail": "" if ok else err[-2000:],
             })
             print(f"[{'PASS' if ok else 'FAIL'}] {src.name} / {layout} "

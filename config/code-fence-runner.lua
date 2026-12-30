@@ -2162,7 +2162,7 @@ register{ id = "html", names = { "html", "htm" }, render = render_html }
 
 -- ------------------------------- 3. runner ----------------------------------
 local ERR_LINES = 30            -- how many trailing lines of an error report go into the PDF
-local OUTPUT_LABEL = "OUTPUT:"    -- heading shown above printed output (set to "" for no heading)
+local OUTPUT_LABEL = ""    -- heading shown above printed output (set to "" for no heading)
 local DEFAULT_TIMEOUT = tonumber(os.getenv("MD2PDF_TIMEOUT")) or 30 -- seconds (0 disables)
 
 local function fill(template, vars)

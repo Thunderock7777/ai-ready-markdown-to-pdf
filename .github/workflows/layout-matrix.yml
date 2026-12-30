@@ -271,7 +271,35 @@ jobs:
           py -3 -m pip install matplotlib scipy
           # mermaid fence in test_case9 calls mmdc.cmd (code-fence-runner's
           # Windows MERMAID_CLI default); global npm install puts it on PATH.
-          npm install -g @mermaid-js/mermaid-cli
+          # npm treats a 404 on ANY transitive tarball as fatal and never
+          # retries: run #22 died on a transient registry 404 for
+          # @tanstack/virtual-core@3.22.4 (the tarball serves fine minutes
+          # later, and the macOS job's identical install succeeded). The
+          # EPERM rmdir noise in that log is npm's rollback hitting locked
+          # partial dirs -- a symptom, not the cause. So retry the global
+          # install a few times, clearing any partial tree between attempts,
+          # then verify mmdc actually runs before continuing.
+          $mmOk = $false
+          for ($i = 1; $i -le 4; $i++) {
+            if ($i -gt 1) {
+              $gprefix = npm prefix -g
+              if ($gprefix) {
+                $partial = Join-Path $gprefix "node_modules\@mermaid-js"
+                if (Test-Path -LiteralPath $partial) {
+                  Remove-Item -LiteralPath $partial -Recurse -Force -ErrorAction SilentlyContinue
+                }
+              }
+              Start-Sleep -Seconds 20
+            }
+            npm install -g @mermaid-js/mermaid-cli
+            if ($LASTEXITCODE -eq 0) { $mmOk = $true; break }
+            Write-Host "mermaid-cli install attempt $i failed (rc=$LASTEXITCODE)"
+          }
+          if (-not $mmOk) {
+            Write-Host "::error::@mermaid-js/mermaid-cli global install failed after 4 attempts"
+            exit 1
+          }
+          mmdc --version
 
       - name: Install TinyTeX (full prebuilt TeX Live, adds tlmgr to PATH)
         uses: r-lib/actions/setup-tinytex@v2

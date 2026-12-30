@@ -290,9 +290,11 @@ def whiteboard_html(tex_out: Path, stem: str, work: Path, out_dir: Path,
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Cross-platform compile.py for the test-os-independence pipeline.")
-    ap.add_argument("inputs", nargs="+", help="one or more .md/.txt files")
+    # Exactly ONE input file (nargs=1 still yields a list, so args.inputs[0]
+    # and the pandoc_inputs loop below keep working unchanged).
+    ap.add_argument("inputs", nargs=1, help="exactly one .md/.txt file")
     ap.add_argument("--out-dir", default=None,
-                    help="directory for generated .pdf/.html (default: next to the first input)")
+                    help="directory for generated .pdf/.html (default: next to the input)")
     ap.add_argument("--confirm", default="0", choices=("0", "1"),
                     help="MD2PDF_CONFIRM_* value (default 0: non-interactive)")
     ap.add_argument("--no-render", action="store_true",

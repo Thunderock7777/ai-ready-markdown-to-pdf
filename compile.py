@@ -20,10 +20,11 @@ PIPELINE (mirrors compile.bat stage-for-stage)
 
 SCOPE -- deliberately out (batch-only UX / recovery features, documented so
 nobody mistakes their absence for a bug):
-  * interactive confirmation prompts -- this launcher is non-interactive;
-    MD2PDF_CONFIRM_* default to "0" (override with --confirm 1). Rationale:
-    code-fence-runner.lua prompts via io.read on cache misses when confirm
-    != 0, which would hang any CI job.
+  * interactive confirmation prompts -- TTY-AWARE, not always-on. When stdin is
+    a real terminal, code-fence trust prompts are on (MD2PDF_CONFIRM_*=1, like
+    compile.bat:179-183); when piped/CI (no TTY) they default to "0" so the
+    180-compile suite never hangs on code-fence-runner.lua's io.read. Override
+    either way with --confirm 0|1.
   * package-resolution retries (resolve_tex.py) and the error-annotator
     recovery loop -- compile.bat:222-298. REMOVED COMPLETELY from this branch
     (config/resolve_tex.py is deleted here; main keeps its own copy). On a
@@ -295,14 +296,26 @@ def main() -> None:
     ap.add_argument("inputs", nargs=1, help="exactly one .md/.txt file")
     ap.add_argument("--out-dir", default=None,
                     help="directory for generated .pdf/.html (default: next to the input)")
-    ap.add_argument("--confirm", default="0", choices=("0", "1"),
-                    help="MD2PDF_CONFIRM_* value (default 0: non-interactive)")
+    ap.add_argument("--confirm", default=None, choices=("0", "1"),
+                    help="MD2PDF_CONFIRM_* value: 1 = prompt to approve uncached "
+                         "code-fence runs, 0 = never prompt. Default (unset): "
+                         "auto -- 1 when stdin+stdout are a TTY (interactive), "
+                         "else 0 so CI/piped/harness runs never hang on a prompt.")
     ap.add_argument("--no-render", action="store_true",
                     help="run pandoc only (executes code fences, writes the .tex); "
                          "skip xelatex/HTML -- used by the OS-independence test suite")
     ap.add_argument("--keep-work", action="store_true",
                     help="keep the temporary work directory for inspection")
     args = ap.parse_args()
+
+    # TTY-aware interactive default: code-fence trust prompts (compile.bat's
+    # MD2PDF_CONFIRM_*=1 UX) only when BOTH stdin and stdout are a real terminal.
+    # stdout matters because code-fence-runner.lua writes the prompt via io.write
+    # -- prompting with stdout piped would block invisibly. The test harnesses run
+    # compile.py with capture_output=True (stdout piped) and CI has neither, so
+    # both auto-resolve to "0" (non-interactive); a human in a terminal gets "1".
+    confirm = args.confirm if args.confirm is not None else (
+        "1" if (sys.stdin.isatty() and sys.stdout.isatty()) else "0")
 
     # ---- input validation (compile.bat :92-159, minus the pause/color UX) ----
     first = Path(args.inputs[0]).resolve()
@@ -340,10 +353,10 @@ def main() -> None:
         # Canonical (symlink-resolved) input dir: keeps the Lua cache hash and
         # PY_TEMPLATE's os.path.realpath(os.getcwd()) in agreement (report 4.9).
         env["MD2PDF_WORKING_DIR"] = str(first.parent.resolve())
-        # Non-interactive default: "0" everywhere so cache misses never prompt.
-        # compile.bat's interactive UX sets these to 1 (compile.bat:179-183).
+        # TTY-aware confirm value (resolved above): "1" prompts to approve
+        # uncached fence runs (compile.bat:179-183 UX); "0" never prompts.
         for suffix in ("EXEC", "PYTHON", "C", "CPP", "JAVA"):
-            env[f"MD2PDF_CONFIRM_{suffix}"] = args.confirm
+            env[f"MD2PDF_CONFIRM_{suffix}"] = confirm
         # html-collapsible-boxes.lua:92 reads this to locate wb-viewer.js when
         # PANDOC_SCRIPT_FILE is bare/relative (compile.bat:371 equivalent).
         env["MD2PDF_CONFIG_DIR"] = str(CONFIG)
@@ -402,4 +415,16 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # Error-free contract: a user mistake or unexpected failure prints a clean
+    # message and exits 1 -- never a Python traceback that closes the window
+    # abruptly. fail()'s SystemExit and Ctrl-C are handled explicitly.
+    try:
+        main()
+    except SystemExit:
+        raise
+    except KeyboardInterrupt:
+        print("\n[compile.py] interrupted.", file=sys.stderr)
+        sys.exit(130)
+    except Exception as exc:  # last-resort graceful handler (no traceback dump)
+        print(f"[compile.py] ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
+        sys.exit(1)

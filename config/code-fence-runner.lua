@@ -2548,7 +2548,19 @@ local function render(el, spec, res)
         local cap = pandoc.read(a["caption"]).blocks
         blocks[#blocks + 1] = pandoc.Figure(pandoc.Plain({ img }), cap)
       else
-        blocks[#blocks + 1] = pandoc.Para({ img })
+        -- Caption-less figure: wrap in a NON-FLOATING \begin{center} so it is
+        -- centered in place with no "Figure N:" label (an empty pandoc.Figure
+        -- caption would print a stray label). LaTeX's center env centers and
+        -- adds vertical space; pandoc's latex->html5 reader maps \begin{center}
+        -- to <div class="center">, which latex.css already centers (.center img
+        -- margin:1em auto gives the ~1em padding).
+        local opts = "keepaspectratio"
+        if a["width"] then
+          -- escape % so LaTeX doesn't read it as a comment (width="50%")
+          opts = opts .. ",width=" .. a["width"]:gsub("%%", "\\%%")
+        end
+        blocks[#blocks + 1] = pandoc.RawBlock("latex",
+          "\\begin{center}\\includegraphics[" .. opts .. "]{" .. p .. "}\\end{center}")
       end
     else
       warn("expected image not found: " .. p)

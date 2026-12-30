@@ -229,7 +229,7 @@ img {
   text-align: center;
 }
 .center img {
-  margin: 0 auto;
+  margin: 1em auto;
   display: block;
 }
 
@@ -435,6 +435,12 @@ figcaption {
 figcaption::before {
   content: 'Figure ' counter(figcaption) '. ';
   font-weight: bold;
+}
+/* Center images inside <figure> (markdown block images ![alt](url)) with the
+   same ~1em vertical padding .center gives code-fence figures, so every figure
+   is centered in the HTML too (LaTeX already centers them via \centering). */
+figure img {
+  margin: 1em auto;
 }
 
 /* Center align the title */

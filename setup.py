@@ -308,12 +308,20 @@ def _is_musl():
 
 
 def add_tinytex_bin(target):
-    """Prepend TinyTeX/bin/<platform> to PATH for this process."""
-    bin_root = target / "TinyTeX" / "bin"
-    if bin_root.is_dir():
-        subdirs = [p for p in bin_root.iterdir() if p.is_dir()]
-        if subdirs:
-            PATH_EXTRAS.append(str(subdirs[0]))
+    """Prepend TinyTeX/bin/<platform> to PATH for this process.
+
+    rstudio/tinytex-releases Unix archives use a LEADING-DOT root `.TinyTeX/`
+    with `bin/<platform>/xelatex` (verified on
+    TinyTeX-1-linux-x86_64-v2026.12.04.tar.xz); other distributions use
+    `TinyTeX/`. Probe both plus a direct `bin/` fallback.
+    """
+    for root in (target / ".TinyTeX", target / "TinyTeX", target):
+        bin_root = root / "bin"
+        if bin_root.is_dir():
+            subdirs = [p for p in bin_root.iterdir() if p.is_dir()]
+            if subdirs:
+                PATH_EXTRAS.append(str(subdirs[0]))
+                return
 
 
 def ensure_tinytex():
@@ -439,12 +447,16 @@ def ensure_node():
     npm_prefix = USER_DATA / "npm-global"
     npm_prefix.mkdir(parents=True, exist_ok=True)
     os.environ["npm_config_prefix"] = str(npm_prefix)
-    PATH_EXTRAS.append(str(npm_prefix / "bin"))
+    # Windows npm puts .cmd shims directly in the prefix root; POSIX puts them
+    # in <prefix>/bin (verified on windows-latest and ubuntu-latest).
+    PATH_EXTRAS.append(str(npm_prefix if platform.system() == "Windows" else npm_prefix / "bin"))
     extend_path()
 
     mmdc = which("mmdc")
     if not mmdc:
-        if not npm_install(["npm", "install", "-g", "@mermaid-js/mermaid-cli"]):
+        # Pass the RESOLVED npm path (npm.CMD on Windows), not bare "npm" --
+        # Windows CreateProcess does not search PATHEXT for .CMD scripts.
+        if not npm_install([npm, "install", "-g", "@mermaid-js/mermaid-cli"]):
             log("mermaid-cli install failed; ```mermaid fences will not render.")
             return False
         mmdc = which("mmdc")
@@ -455,7 +467,7 @@ def ensure_node():
 
     mm_view = REPO / "config" / "markmap" / "node_modules" / "markmap-view" / "dist" / "browser" / "index.js"
     if not mm_view.is_file():
-        if not npm_install(["npm", "--prefix", str(REPO / "config" / "markmap"),
+        if not npm_install([npm, "--prefix", str(REPO / "config" / "markmap"),
                             "install", "--no-audit", "--no-fund"]):
             log("markmap npm install failed; Tree View + TOC will be absent.")
             return False

@@ -147,7 +147,7 @@ jobs:
             -v "${VOL}:/out:rw" \
             -e HOME=/home/runner \
             -e XDG_CACHE_HOME=/cache \
-            -e MPLCONFIGDIR=/home/runner/.config/matplotlib \
+            -e MPLCONFIGDIR=/opt/mplconfig \
             -e MD2PDF_CACHE=/cache \
             -e MD2PDF_CONFIRM_EXEC=0 \
             "md2pdf-test:${{ matrix.variant }}" \

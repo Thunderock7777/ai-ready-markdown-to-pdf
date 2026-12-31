@@ -109,6 +109,18 @@ RUN set -eu; cd /repo/config/markmap; ok=0; i=0; \
     [ "$ok" = 1 ] || { echo "markmap npm install failed after 3 attempts" >&2; exit 1; }; \
     test -f node_modules/markmap-view/dist/browser/index.js
 
+# ---- 3c. Pre-warm Matplotlib's font cache at build time ---------------------
+# A cold `import matplotlib.pyplot` scans every installed font to build
+# fontlist-*.json; on a TeX Live + DejaVu/Noto/CJK host that can exceed the
+# 30s fence watchdog, killing the first Python fence / checkS containment
+# probe before user code runs. Bake the cache into /opt/mplconfig (world-
+# readable; Matplotlib reads it cleanly on a read-only rootfs) and point
+# MPLCONFIGDIR there at runtime -- covering any fence that imports matplotlib
+# directly, not just the lazy PY_TEMPLATE path.
+RUN mkdir -p /opt/mplconfig \
+    && MPLCONFIGDIR=/opt/mplconfig python3 -c "import matplotlib.pyplot" \
+    && chmod -R a+rX /opt/mplconfig
+
 # ---- 4. Build-time gates: TeX completeness + required font -----------------
 COPY config/custom.tex /tmp/check/config/custom.tex
 COPY docker/check-tex-deps.sh /tmp/check/check-tex-deps.sh
@@ -132,7 +144,7 @@ RUN groupadd --gid 1000 runner \
 # exec-enabled tmpfs the CI run mounts -- C/C++ binaries live there).
 ENV HOME=/home/runner \
     XDG_CACHE_HOME=/home/runner/.cache \
-    MPLCONFIGDIR=/home/runner/.config/matplotlib \
+    MPLCONFIGDIR=/opt/mplconfig \
     MD2PDF_CACHE=/cache \
     MD2PDF_CONFIRM_EXEC=0 \
     PYTHON=/usr/bin/python3

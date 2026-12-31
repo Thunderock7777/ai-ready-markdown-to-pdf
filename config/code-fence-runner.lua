@@ -502,17 +502,29 @@ def _write_deps():
 
 atexit.register(_write_deps)
 
-# ---- figure capture (matplotlib) ----
-try:
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib.figure import Figure
-    _HAVE_MPL = True
-except ImportError:
-    _HAVE_MPL = False
+# ---- lazy figure capture (matplotlib) ----
+# Eagerly importing matplotlib.pyplot on EVERY Python fence -- even plain
+# print("hello") or the checkS containment probe -- triggers a full system font
+# scan to build fontlist-*.json on the first cache miss (frequently >30s on a
+# TeX Live + DejaVu/Noto/CJK host), killing the fence under the 30s watchdog
+# before user code can even run. Defer the entire import + patch until user code
+# actually imports matplotlib, via a tiny sys.meta_path finder. Plain fences
+# then start in ~30 ms and cannot be killed by an unrelated font scan.
+_HAVE_MPL = False
 
-if _HAVE_MPL:
+def _install_mpl():
+    global _HAVE_MPL
+    if _HAVE_MPL:
+        return
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        from matplotlib.figure import Figure
+    except ImportError:
+        return                                          # matplotlib is optional
+
+    _HAVE_MPL = True
     _cnt = itertools.count(1)
     _orig = Figure.savefig
     _FIG_EXT = (".png", ".jpg", ".jpeg", ".pdf")
@@ -546,6 +558,16 @@ if _HAVE_MPL:
 
     atexit.register(_flush)
     plt.show = lambda *a, **k: _flush()
+
+class _MplImportHook:
+    """Install Agg + figure capture the moment user code first imports matplotlib."""
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "matplotlib" or fullname.startswith("matplotlib."):
+            sys.meta_path.remove(self)                  # avoid recursion, install once
+            _install_mpl()
+        return None                                     # let normal import machinery proceed
+
+sys.meta_path.insert(0, _MplImportHook())
 
 # ---- run the user's code exactly like a script (own file => correct line numbers) ----
 def _main():

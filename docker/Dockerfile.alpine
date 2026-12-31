@@ -51,6 +51,25 @@ RUN apk add --no-cache \
        > /usr/local/bin/mmdc \
     && chmod 0755 /usr/local/bin/mmdc
 
+# ---- 3b. markmap Tree View deps (whiteboard_html Graph View + TOC) ----------
+# Same rationale as Dockerfile.debian step 3b: build-graph.js hard-requires
+# config/markmap/node_modules/markmap-lib and compile.py gates the Tree View on
+# markmap-view's dist browser bundle. Baked into the (rare, cached) toolchain
+# rebuild under /repo/config/markmap so the thin image's additive COPY . /repo
+# preserves it into the read-only sandbox and the per-run matrix never runs npm.
+# Pure-JS deps (d3/markmap-lib/markmap-view) -> no node-gyp, musl-safe. Retry
+# guards against a transient transitive 404; the gate fails the build if the
+# prerequisite bundle is missing.
+COPY config/markmap/package.json /repo/config/markmap/package.json
+RUN set -eu; cd /repo/config/markmap; ok=0; i=0; \
+    while [ "$i" -lt 3 ]; do \
+      i=$((i+1)); \
+      if npm install --no-audit --no-fund; then ok=1; break; fi; \
+      rm -rf node_modules package-lock.json; sleep 15; \
+    done; \
+    [ "$ok" = 1 ] || { echo "markmap npm install failed after 3 attempts" >&2; exit 1; }; \
+    test -f node_modules/markmap-view/dist/browser/index.js
+
 # ---- 4. Build-time gates (TeX completeness; run under bash, not busybox sh) --
 COPY config/custom.tex /tmp/check/config/custom.tex
 COPY docker/check-tex-deps.sh /tmp/check/check-tex-deps.sh

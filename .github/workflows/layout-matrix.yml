@@ -81,6 +81,13 @@ jobs:
             echo "::warning::Pulled GHCR image lacks siunitx -- rebuilding locally"
             docker build -f "docker/Dockerfile.${{ matrix.variant }}" -t "$IMG" .
           fi
+          # Same race guard for the markmap Tree View deps (Dockerfile step 3b):
+          # if the pulled image predates that change, rebuild locally so the
+          # whiteboard HTML gets Tree View + TOC instead of silently degrading.
+          if ! docker run --rm --entrypoint "" "$IMG" test -f /repo/config/markmap/node_modules/markmap-view/dist/browser/index.js >/dev/null 2>&1; then
+            echo "::warning::Pulled GHCR image lacks markmap node_modules -- rebuilding locally"
+            docker build -f "docker/Dockerfile.${{ matrix.variant }}" -t "$IMG" .
+          fi
           echo "TOOLCHAIN_IMAGE=$IMG" >> "$GITHUB_ENV"
 
       - name: Build thin copy-mode test image (read-only /repo)
@@ -253,7 +260,51 @@ jobs:
           MPLCONFIGDIR="${RUNNER_TEMP}/mplconfig" .venv/bin/python -c "import matplotlib.font_manager"
           echo "MPLCONFIGDIR=${RUNNER_TEMP}/mplconfig" >> "$GITHUB_ENV"
           # mermaid fence in test_case9 calls mmdc (MERMAID_CLI default).
-          npm install -g @mermaid-js/mermaid-cli
+          # Retry: npm treats a 404 on ANY transitive tarball as fatal and
+          # never retries -- the same transient registry glitch that killed the
+          # Windows job in run #22 (@tanstack/virtual-core E404). Mirror the
+          # Windows retry so all four jobs survive it identically: 4 attempts,
+          # clear any partial @mermaid-js tree between tries, honest ::error::
+          # + exit 1 if all fail, then verify mmdc actually runs.
+          mm_ok=0
+          for i in 1 2 3 4; do
+            if [ "$i" -gt 1 ]; then
+              gr="$(npm root -g 2>/dev/null || true)"
+              if [ -n "$gr" ]; then rm -rf "$gr/@mermaid-js" 2>/dev/null || true; fi
+              sleep 20
+            fi
+            if npm install -g @mermaid-js/mermaid-cli; then mm_ok=1; break; fi
+            echo "mermaid-cli install attempt $i failed"
+          done
+          if [ "$mm_ok" != 1 ]; then
+            echo "::error::@mermaid-js/mermaid-cli global install failed after 4 attempts"
+            exit 1
+          fi
+          mmdc --version
+          # markmap Tree View deps for whiteboard_html: build-graph.js hard-
+          # requires config/markmap/node_modules/markmap-lib and compile.py
+          # gates the Tree View + TOC on markmap-view's dist browser bundle.
+          # This native job does NOT use the Linux toolchain image, so install
+          # it here -- retry like mermaid-cli (npm treats any transitive 404
+          # as fatal and never retries). Pure-JS deps, no node-gyp; fail loudly
+          # if the prerequisite bundle is absent so a silent no-tree can't slip
+          # through unannounced.
+          mm_ok=0
+          for i in 1 2 3 4; do
+            if [ "$i" -gt 1 ]; then
+              rm -rf config/markmap/node_modules config/markmap/package-lock.json
+              sleep 20
+            fi
+            if (cd config/markmap && npm install --no-audit --no-fund); then mm_ok=1; break; fi
+            echo "markmap npm install attempt $i failed"
+          done
+          if [ "$mm_ok" != 1 ]; then
+            echo "::error::markmap npm install (config/markmap) failed after 4 attempts"
+            exit 1
+          fi
+          if [ ! -f config/markmap/node_modules/markmap-view/dist/browser/index.js ]; then
+            echo "::error::markmap-view dist bundle missing after npm install"; exit 1
+          fi
 
       - name: Run layout matrix (native macOS)
         run: |
@@ -319,6 +370,32 @@ jobs:
             exit 1
           }
           mmdc --version
+          # markmap Tree View deps for whiteboard_html: build-graph.js hard-
+          # requires config/markmap/node_modules/markmap-lib and compile.py
+          # gates the Tree View + TOC on markmap-view's dist browser bundle.
+          # This native job does NOT use the Linux toolchain image, so install
+          # it here -- retry like mermaid-cli (npm treats any transitive 404
+          # as fatal and never retries). Fail loudly if the prerequisite
+          # bundle is absent so a silent no-tree can't slip through.
+          Push-Location config\markmap
+          $mmOk = $false
+          for ($i = 1; $i -le 4; $i++) {
+            if ($i -gt 1) {
+              Remove-Item -Recurse -Force node_modules, package-lock.json -ErrorAction SilentlyContinue
+              Start-Sleep -Seconds 20
+            }
+            npm install --no-audit --no-fund
+            if ($LASTEXITCODE -eq 0) { $mmOk = $true; break }
+            Write-Host "markmap npm install attempt $i failed"
+          }
+          Pop-Location
+          if (-not $mmOk) {
+            Write-Host "::error::markmap npm install (config/markmap) failed after 4 attempts"
+            exit 1
+          }
+          if (-not (Test-Path config\markmap\node_modules\markmap-view\dist\browser\index.js)) {
+            Write-Host "::error::markmap-view dist bundle missing after npm install"; exit 1
+          }
 
       - name: Install TinyTeX (full prebuilt TeX Live, adds tlmgr to PATH)
         uses: r-lib/actions/setup-tinytex@v2

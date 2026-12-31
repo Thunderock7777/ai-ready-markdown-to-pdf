@@ -88,6 +88,27 @@ RUN mkdir -p /opt/mermaid /etc/md2pdf \
        > /usr/local/bin/mmdc \
     && chmod 0755 /usr/local/bin/mmdc
 
+# ---- 3b. markmap Tree View deps (whiteboard_html Graph View + TOC) ----------
+# compile.py's build_markmap_graph() runs build-graph.js, which hard-requires
+# config/markmap/node_modules/markmap-lib and gates on markmap-view's dist
+# browser bundle; without them the whiteboard HTML silently degrades to no
+# Tree View / no TOC. Baked here -- a rare, GHA-cached toolchain rebuild -- so
+# the per-run matrix never touches npm. It lives under /repo/config/markmap so
+# the thin test image's additive `COPY . /repo` (CI checkout has no
+# node_modules) preserves it into the read-only sandbox; layout-matrix.yml
+# re-verifies this path and rebuilds locally if a stale image lacks it. Retry:
+# npm treats any transitive 404 as fatal and never retries (mermaid-cli E404,
+# run #22). Gate: fail the image build if the prerequisite bundle is absent.
+COPY config/markmap/package.json /repo/config/markmap/package.json
+RUN set -eu; cd /repo/config/markmap; ok=0; i=0; \
+    while [ "$i" -lt 3 ]; do \
+      i=$((i+1)); \
+      if npm install --no-audit --no-fund; then ok=1; break; fi; \
+      rm -rf node_modules package-lock.json; sleep 15; \
+    done; \
+    [ "$ok" = 1 ] || { echo "markmap npm install failed after 3 attempts" >&2; exit 1; }; \
+    test -f node_modules/markmap-view/dist/browser/index.js
+
 # ---- 4. Build-time gates: TeX completeness + required font -----------------
 COPY config/custom.tex /tmp/check/config/custom.tex
 COPY docker/check-tex-deps.sh /tmp/check/check-tex-deps.sh

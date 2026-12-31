@@ -433,6 +433,15 @@ def ensure_node():
         return False
     log(f"Node/npm OK: {first_version_line([node, '--version'])} / {first_version_line([npm, '--version'])}")
 
+    # Global npm installs into the system prefix need root on GitHub's
+    # ubuntu-latest (/usr/local/lib/node_modules is root-owned). Redirect -g
+    # to a user-local prefix and prepend its bin dir -- no sudo required.
+    npm_prefix = USER_DATA / "npm-global"
+    npm_prefix.mkdir(parents=True, exist_ok=True)
+    os.environ["npm_config_prefix"] = str(npm_prefix)
+    PATH_EXTRAS.append(str(npm_prefix / "bin"))
+    extend_path()
+
     mmdc = which("mmdc")
     if not mmdc:
         if not npm_install(["npm", "install", "-g", "@mermaid-js/mermaid-cli"]):

@@ -200,32 +200,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Pandoc 3.11 (prebuilt binary, no Homebrew build)
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Verified release assets for tag 3.11: pandoc-3.11-x86_64-macOS.zip
-          # and pandoc-3.11-arm64-macOS.zip -- pin 3.11 for parity with the
-          # Windows job and the dev host (not "latest").
-          ARCH="$(uname -m)"   # x86_64 on macos-15-intel, arm64 on Apple Silicon
-          mkdir -p /tmp/pandoc
-          gh release download 3.11 --repo jgm/pandoc \
-            --pattern "*-${ARCH}-macOS.zip" --dir /tmp/pandoc
-          unzip -q /tmp/pandoc/*.zip -d /tmp/pandoc
-          PANDOC_FILE="$(find /tmp/pandoc -type f \( -path '*/bin/pandoc' -o -name 'pandoc' \) | head -n 1)"
-          echo "$(dirname "$PANDOC_FILE")" >> "$GITHUB_PATH"
-
-      - name: Verify Pandoc
-        run: pandoc --version | head -1
-
-      - name: Install BasicTeX (cask) and JDK 17 (prebuilt Temurin)
+      - name: Install prerequisites with setup.py (test-os-independence)
         shell: bash
         run: |
-          # BasicTeX cask downloads a prebuilt .pkg from CTAN -- no compilation.
-          brew install --cask basictex
-          echo "/Library/TeX/texbin" >> "$GITHUB_PATH"
+          # setup.py --yes installs pinned Pandoc 3.11, user-local TinyTeX +
+          # the explicit union of CI's tlmgr packages, Python modules, mmdc,
+          # markmap deps, and CoreText fonts (FandolSong + Noto Sans) into
+          # ~/Library/Fonts -- no sudo, no Homebrew source builds.
+          python3 setup.py --yes
+          # setup.py extends PATH only for its own process; persist the
+          # user-local tool dirs for the later suite step.
+          PANDOC_BIN="$(dirname "$(find "$HOME/.local/share/md2pdf" -name pandoc -type f | head -n 1)")"
+          if [ -n "$PANDOC_BIN" ] && [ "$PANDOC_BIN" != "." ]; then echo "$PANDOC_BIN" >> "$GITHUB_PATH"; fi
+          TEX_BIN="$(dirname "$(find "$HOME/.local/share/md2pdf" -name xelatex -type f | head -n 1)")"
+          if [ -n "$TEX_BIN" ] && [ "$TEX_BIN" != "." ]; then echo "$TEX_BIN" >> "$GITHUB_PATH"; fi
+          VENV_BIN="$HOME/.local/share/md2pdf/venv/bin"
+          if [ -d "$VENV_BIN" ]; then echo "$VENV_BIN" >> "$GITHUB_PATH"; fi
+          echo "MPLCONFIGDIR=$HOME/.cache/matplotlib" >> "$GITHUB_ENV"
 
+      - name: Install JDK 17 (prebuilt Temurin; check4 needs javac)
+        shell: bash
+        run: |
           # openjdk@17 has NO x86_64_sequoia bottle; use the prebuilt Temurin
           # 17 macOS x64 tarball (~181 MB, verified 200 OK from Adoptium)
           # instead -- check 4 must ASSERT on macOS, not skip. Skip the
@@ -241,73 +236,9 @@ jobs:
             echo "$JAVA_HOME_DIR/bin" >> "$GITHUB_PATH"
           fi
 
-      - name: Install BasicTeX packages required by custom.tex
-        run: |
-          sudo /Library/TeX/texbin/tlmgr update --self
-          # mathtools + placeins ADDED vs the reviewer's list: the 2026-12-29
-          # repro probes proved custom.tex's mandatory set needs them and
-          # BasicTeX lacks them (same empirics as the Linux images).
-          # circuitikz pulls in pgf/tikz for check 8's TikZ fence; dvisvgm
-          # converts snippets to SVG for the whiteboard HTML path.
-          #
-          # 2026-12-29 macOS run 1939db2 root causes (check3/6/7 XeLaTeX abort,
-          # "l.23 ^^M / cannot \read from terminal in nonstop modes"), each
-          # traced in the local TL2026 tcolorbox 6.10.0 bundle (runner: 6.11.0):
-          #   tikzfill -- tcbskins.code.tex (the `skins` library, loaded by
-          #     \usepackage[most]{tcolorbox}) does \RequirePackage{tikzfill.image}
-          #     right after its LPPL header -- line 23 in 6.11.0. tlmgr's
-          #     tcolorbox deps do NOT pull tikzfill, so BasicTeX lacks it and
-          #     XeLaTeX dies on the file-not-found prompt in nonstopmode. The
-          #     full TL2026 Linux images have it -- hence Linux-green/macOS-red.
-          #   pdfcol   -- [most] = many+...; many = raster,skins,BREAKABLE,...
-          #     so tcbbreakable.code.tex:22 \RequirePackage{pdfcol} is the very
-          #     next require after skins; obscure package, not a tcolorbox dep.
-          #   hyperref, bookmark -- custom.tex:876/878 \usepackage them UNGUARDED
-          #     (after the crash point, so never yet exercised on BasicTeX);
-          #     no-op "already installed" if BasicTeX happens to carry them.
-          # NOT added (evidence says unneeded): environ (tcolorbox.sty:26 core
-          # -- the failed run got PAST it, so BasicTeX has it), incgraph (only
-          # inside the lazy \tcbEXTERNALIZE def), marginnote/refcount (only in
-          # the `documentation` library -- in `all`, NOT in `[most]`),
-          # listingsutf8 (ships inside the already-installed listings package).
-          sudo /Library/TeX/texbin/tlmgr install \
-            tcolorbox physics pgfplots siunitx cancel mhchem chemfig \
-            circuitikz listings enumitem adjustbox booktabs multirow \
-            footnotehyper newunicodechar xurl fvextra dvisvgm \
-            mathtools placeins tikzfill pdfcol hyperref bookmark \
-            collection-fontsrecommended
-          # Gate: the four just-added files MUST resolve, or fail this step with
-          # the named file instead of a mysterious suite failure later.
-          for f in tikzfill.image.sty pdfcol.sty hyperref.sty bookmark.sty; do
-            /Library/TeX/texbin/kpsewhich "$f" >/dev/null || {
-              echo "::error::TeX file missing after tlmgr install: $f"; exit 1; }
-          done
-
-      - name: Set up Python venv with matplotlib
-        run: |
-          python3 -m venv .venv
-          .venv/bin/pip install matplotlib
-          # venv python3 goes on PATH: the timeout watchdog tier and check 1
-          # (PYTHON unset -> filter default python3) resolve through PATH
-          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-
-      - name: Warm up Matplotlib font cache (pre-suite)
-        # PY_TEMPLATE (config/code-fence-runner.lua ~line 507) imports
-        # matplotlib in EVERY Python fence for figure capture. On a fresh
-        # macOS runner the FIRST import builds the font cache by scanning the
-        # system fonts -- minutes, far over the 30s fence watchdog, so every
-        # fence was killed mid-scan (check1/check2 failed; the check3/check6
-        # fences died too) and the killed process never persisted
-        # fontlist-*.json, so every later fence re-scanned and timed out.
-        # Build the cache ONCE here and pin MPLCONFIGDIR so every suite
-        # subprocess chain (suite -> compile.py -> pandoc -> Lua os.execute ->
-        # fence python) reuses the warm cache instead of rebuilding.
-        # macOS-only: the Linux sandbox images ship no matplotlib (the
-        # guarded import fails fast there) and Windows measured fine.
-        run: |
-          mkdir -p "${RUNNER_TEMP}/mplconfig"
-          MPLCONFIGDIR="${RUNNER_TEMP}/mplconfig" python3 -c "import matplotlib.font_manager"
-          echo "MPLCONFIGDIR=${RUNNER_TEMP}/mplconfig" >> "$GITHUB_ENV"
+      # BasicTeX/tlmgr, Python modules, font-cache warm-up, and CoreText fonts
+      # are now installed by setup.py --yes above (single source of truth with
+      # the dev host and the other native jobs; see commit 38e34a3).
 
       - name: Run OS-independence test suite (native macOS)
         run: python3 tests/verify_os_independence.py --out-dir artifacts/macos
@@ -342,15 +273,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Pandoc 3.11 and matplotlib
+      - name: Install prerequisites with setup.py (test-os-independence)
         shell: pwsh
         run: |
-          # Pin pandoc 3.11 exactly like the dev host (filters are
-          # developed/probe-verified against this version's Lua 5.4).
-          Invoke-WebRequest -Uri "https://github.com/jgm/pandoc/releases/download/3.11/pandoc-3.11-windows-x86_64.zip" -OutFile pandoc.zip
-          Expand-Archive pandoc.zip -DestinationPath C:\pandoc
-          "$((Get-ChildItem C:\pandoc -Directory)[0].FullName)" | Out-File -FilePath $env:GITHUB_PATH -Append
-          py -3 -m pip install matplotlib
+          # Single source of truth for native Windows prerequisites: Pandoc
+          # 3.11, user-local TinyTeX + tlmgr union, Python modules, mmdc,
+          # markmap deps (see setup.py, commit 38e34a3).
+          py -3 setup.py --yes
+          # setup.py extends PATH only for its own process; persist the
+          # user-local tool dirs for the later suite step.
+          $root = Join-Path $env:LOCALAPPDATA "Programs\md2pdf"
+          $pandoc = Get-ChildItem -Path $root -Recurse -Filter "pandoc.exe" -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if ($pandoc) { $pandoc.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
+          $tex = Get-ChildItem -Path $root -Recurse -Filter "xelatex.exe" -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if ($tex) { $tex.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
 
       - name: Run Lua/Code-fence Windows regression (native; incl. javac if present)
         shell: pwsh
@@ -362,3 +300,30 @@ jobs:
         with:
           name: outputs-windows
           path: artifacts/windows
+
+  # --------------------------------------------------------------------------
+  # Native Linux setup.py compatibility test. The two linux-sandbox jobs above
+  # MUST stay --network none with prebuilt GHCR images (they cannot run an
+  # installer at runtime), so this job exercises setup.py's full Linux install
+  # path on an ubuntu-latest host with network available, then asserts --check.
+  # --------------------------------------------------------------------------
+  setup-py-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install prerequisites with setup.py (test-os-independence)
+        run: |
+          python3 setup.py --yes
+          # setup.py extends PATH only for its own process; persist the
+          # user-local tool dirs for the --check step.
+          PANDOC_BIN="$(dirname "$(find "$HOME/.local/share/md2pdf" -name pandoc -type f | head -n 1)")"
+          if [ -n "$PANDOC_BIN" ] && [ "$PANDOC_BIN" != "." ]; then echo "$PANDOC_BIN" >> "$GITHUB_PATH"; fi
+          TEX_BIN="$(dirname "$(find "$HOME/.local/share/md2pdf" -name xelatex -type f | head -n 1)")"
+          if [ -n "$TEX_BIN" ] && [ "$TEX_BIN" != "." ]; then echo "$TEX_BIN" >> "$GITHUB_PATH"; fi
+          VENV_BIN="$HOME/.local/share/md2pdf/venv/bin"
+          if [ -d "$VENV_BIN" ]; then echo "$VENV_BIN" >> "$GITHUB_PATH"; fi
+          echo "MPLCONFIGDIR=$HOME/.cache/matplotlib" >> "$GITHUB_ENV"
+
+      - name: Verify setup.py --check
+        run: python3 setup.py --check

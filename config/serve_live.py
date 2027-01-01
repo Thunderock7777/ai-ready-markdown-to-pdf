@@ -52,8 +52,7 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 # client runtime (served at /live.js)
 # ---------------------------------------------------------------------------
-LIVE_JS = r"""
-(function () {
+LIVE_JS = r"""(function () {
   var CSS = [
     '.md2pdf-live{border:1px solid #d0d7de;border-radius:8px;padding:10px;margin:1em 0;background:#fff}',
     '.md2pdf-live-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px auto;max-width:760px;font:inherit}',
@@ -71,7 +70,7 @@ LIVE_JS = r"""
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(ev)
     }).then(function (r) { return r.json(); })
-      .then(function () { if (cb) cb(); })
+      .then(function (j) { if (cb) cb(j); })
       .catch(function () {});
   }
 
@@ -81,12 +80,26 @@ LIVE_JS = r"""
   // boxes (image pixels) in the meta; clicks/drags route to the real widget
   // objects and the figure re-renders, so every state you see is
   // matplotlib's own drawing.
+  //
+  // Feedback model (user feedback: "interacting with the button and the drag
+  // bar is so hard"): a full server round-trip per mouse event lags too much,
+  // so --
+  //   * pointer capture keeps the drag alive outside the image (no more
+  //     mouseleave drops),
+  //   * a LOCAL overlay gives instant feedback while dragging (track bar +
+  //     the value the same formula the server uses will produce) and a flash
+  //     on buttons,
+  //   * drag events are throttled (~25/s) and image refreshes are coalesced
+  //     (last revision wins, >=80ms apart),
+  //   * canvas clicks only fire for <6px taps (not drags).
   function buildPanel(el, slot, n) {
     el.hidden = false;
     el.innerHTML = '';
     var widgets = slot.widgets || [];
     var figs = [];
     var lastRev = -1;
+    var pendingRev = -1;
+    var pngPending = false;
 
     var status = document.createElement('div');
     status.className = 'md2pdf-live-status';
@@ -94,16 +107,29 @@ LIVE_JS = r"""
 
     function applyRev(s) {
       status.textContent = (s.status || '') + (s.error ? ' | ' + s.error : '');
-      if (s.rev !== lastRev) {
-        lastRev = s.rev;
-        figs.forEach(function (im, k) {
-          im.src = '/live/' + n + '/fig.png?f=' + k + '&r=' + s.rev;
-        });
-      }
+      if (s.rev !== lastRev) schedulePng(s.rev);
     }
     function pollNow() {
       fetch('/live/' + n + '/rev').then(function (r) { return r.json(); })
         .then(applyRev).catch(function () {});
+    }
+    function schedulePng(rev) {
+      if (rev > pendingRev) pendingRev = rev;
+      if (pngPending) return;
+      pngPending = true;
+      setTimeout(function () {
+        pngPending = false;
+        if (pendingRev > lastRev) {
+          lastRev = pendingRev;
+          var rv = lastRev;
+          figs.forEach(function (im, k) {
+            im.src = '/live/' + n + '/fig.png?f=' + k + '&r=' + rv;
+          });
+        }
+      }, 80);
+    }
+    function applyResp(resp) {
+      if (resp && typeof resp.rev === 'number') schedulePng(resp.rev);
     }
 
     function hitTest(p) {
@@ -130,18 +156,42 @@ LIVE_JS = r"""
       return null;
     }
 
+    // the client-side twin of the server's _set_slider_from_x formula, so the
+    // overlay can show the value while the figure is still catching up
+    function sliderValue(w, x_img) {
+      var mp = w.map || {};
+      var lo = mp.min, hi = mp.max;
+      if (typeof lo !== 'number' || typeof hi !== 'number' || hi <= lo) return w.val;
+      var frac = Math.min(1, Math.max(0, (x_img - lo) / (hi - lo)));
+      var v = w.valmin + (w.valmax - w.valmin) * frac;
+      if (w.valstep) v = w.valmin + Math.round((v - w.valmin) / w.valstep) * w.valstep;
+      return Math.min(w.valmax, Math.max(w.valmin, v));
+    }
+    function fmtVal(v) {
+      if (typeof v !== 'number') return '';
+      return String(Math.round(v * 1000) / 1000);
+    }
+
     (slot.figures || []).forEach(function (f, fi) {
+      var wrap = document.createElement('div');
+      wrap.style.cssText = 'position:relative;width:100%;margin:0.4em 0';
       var img = document.createElement('img');
       img.className = 'md2pdf-live-fig';
       img.alt = 'live matplotlib figure ' + (fi + 1)
               + ': its sliders/buttons are part of the image -- click or drag them';
       img.draggable = false;
       img.style.cssText = 'width:100%;max-width:100%;height:auto;display:block;'
-                        + 'margin:0.4em auto;cursor:crosshair;user-select:none;'
-                        + '-webkit-user-drag:none';
+                        + 'cursor:crosshair;user-select:none;-webkit-user-drag:none';
       img.src = '/live/' + n + '/fig.png?f=' + fi + '&r=0';
+      wrap.appendChild(img);
+      el.appendChild(wrap);
+      figs.push(img);
+
       var dragId = null;
       var pendingCanvas = null;
+      var downPt = null;
+      var lastDragSend = 0;
+      var overlay = null;
 
       function pt(ev) {
         var r = img.getBoundingClientRect();
@@ -151,16 +201,64 @@ LIVE_JS = r"""
           y: (ev.clientY - r.top) * (img.naturalHeight / r.height)
         };
       }
+      function imgScale() {
+        var r = img.getBoundingClientRect();
+        return r.width / (img.naturalWidth || r.width);
+      }
+      function hideOverlay() {
+        if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        overlay = null;
+      }
+      function showSliderOverlay(w, x_img) {
+        hideOverlay();
+        var s = imgScale();
+        overlay = document.createElement('div');
+        overlay.style.cssText = 'position:absolute;pointer-events:none;';
+        var x = x_img * s;
+        var y0 = w.box[1] * s, y1 = w.box[3] * s;
+        overlay.style.cssText += 'left:' + (x - 1) + 'px;top:' + y0 + 'px;'
+          + 'width:2px;height:' + Math.max(4, y1 - y0) + 'px;'
+          + 'background:rgba(37,99,235,0.55);border-radius:1px;';
+        var lab = document.createElement('div');
+        lab.textContent = fmtVal(sliderValue(w, x_img));
+        lab.style.cssText = 'position:absolute;left:' + (x + 8) + 'px;top:'
+          + Math.max(0, y0 - 20) + 'px;background:rgba(15,23,42,0.85);color:#fff;'
+          + 'font-size:11px;padding:1px 6px;border-radius:3px;white-space:nowrap;';
+        overlay.appendChild(lab);
+        wrap.appendChild(overlay);
+      }
+      function showButtonFlash(box) {
+        hideOverlay();
+        var s = imgScale();
+        overlay = document.createElement('div');
+        overlay.style.cssText = 'position:absolute;pointer-events:none;'
+          + 'left:' + (box[0] * s) + 'px;top:' + (box[1] * s) + 'px;'
+          + 'width:' + ((box[2] - box[0]) * s) + 'px;height:' + ((box[3] - box[1]) * s) + 'px;'
+          + 'background:rgba(37,99,235,0.25);border:1px solid rgba(37,99,235,0.6);'
+          + 'border-radius:4px;';
+        wrap.appendChild(overlay);
+      }
 
-      img.addEventListener('mousedown', function (ev) {
+      function sendDrag(id, p, force) {
+        var now = Date.now();
+        if (!force && now - lastDragSend < 40) return;   // ~25 events/s max
+        lastDragSend = now;
+        post(n, { kind: 'slider_drag', id: id, x: p.x, y: p.y }, applyResp);
+      }
+
+      img.addEventListener('pointerdown', function (ev) {
         ev.preventDefault();
+        try { img.setPointerCapture(ev.pointerId); } catch (e) {}
         var p = pt(ev);
+        downPt = p;
         var h = hitTest(p);
         if (h && h.kind === 'slider') {
           dragId = h.id;
-          post(n, { kind: 'slider_drag', id: h.id, x: p.x, y: p.y }, pollNow);
+          showSliderOverlay(widgets[h.id], p.x);
+          sendDrag(h.id, p, true);
         } else if (h) {
-          post(n, { kind: 'hit', x: p.x, y: p.y }, pollNow);
+          if (h.kind === 'button') showButtonFlash(widgets[h.id].box);
+          post(n, { kind: 'hit', x: p.x, y: p.y }, applyResp);
         } else if (p) {
           var r = img.getBoundingClientRect();
           pendingCanvas = { fig: fi,
@@ -168,27 +266,35 @@ LIVE_JS = r"""
                             fy: (ev.clientY - r.top) / r.height };
         }
       });
-      img.addEventListener('mousemove', function (ev) {
+      img.addEventListener('pointermove', function (ev) {
         var p = pt(ev);
-        if (dragId !== null) {
-          if (p) post(n, { kind: 'slider_drag', id: dragId, x: p.x, y: p.y });
+        if (dragId !== null && p) {
+          showSliderOverlay(widgets[dragId], p.x);
+          sendDrag(dragId, p, false);
           return;
         }
         img.style.cursor = hitTest(p) ? 'pointer' : 'crosshair';
       });
-      function endDrag() { dragId = null; }
-      img.addEventListener('mouseup', function (ev) {
-        if (dragId !== null) { endDrag(); return; }
-        if (pendingCanvas) {
-          post(n, { kind: 'canvas_click', fig: pendingCanvas.fig,
-                    x: pendingCanvas.fx, y: pendingCanvas.fy }, pollNow);
-          pendingCanvas = null;
+      img.addEventListener('pointerup', function (ev) {
+        var p = pt(ev);
+        if (dragId !== null) {
+          dragId = null;
+          hideOverlay();
+          return;
         }
+        hideOverlay();
+        if (pendingCanvas && downPt && p) {
+          var dx = p.x - downPt.x, dy = p.y - downPt.y;
+          if (dx * dx + dy * dy < 36) {    // <6px image: a tap, not a drag
+            post(n, { kind: 'canvas_click', fig: pendingCanvas.fig,
+                      x: pendingCanvas.fx, y: pendingCanvas.fy }, applyResp);
+          }
+        }
+        pendingCanvas = null;
       });
-      img.addEventListener('mouseleave', endDrag);
-      window.addEventListener('mouseup', endDrag);
-      el.appendChild(img);
-      figs.push(img);
+      img.addEventListener('pointercancel', function () {
+        dragId = null; pendingCanvas = null; hideOverlay();
+      });
     });
 
     // TextBox widgets have no in-image text entry: one HTML input per box.
@@ -204,7 +310,7 @@ LIVE_JS = r"""
       inp.style.cssText = 'flex:1 1 auto;min-width:120px';
       inp.addEventListener('keydown', function (e) {
         if (e.key === 'Enter') {
-          post(n, { kind: 'textbox', id: w.id, value: inp.value }, pollNow);
+          post(n, { kind: 'textbox', id: w.id, value: inp.value }, applyResp);
         }
       });
       row.appendChild(lab);
@@ -223,8 +329,7 @@ LIVE_JS = r"""
       buildPanel(els[i], slots[i], i);
     }
   }).catch(function () {});
-})();
-"""
+})();"""
 
 # ---------------------------------------------------------------------------
 # slot runtime
@@ -377,8 +482,11 @@ class LiveSlot:
                     meta = self.widgets[wi]
                     if kind == "slider":
                         bb = w.ax.get_window_extent(ren)
-                        meta["box"] = [round(bb.x0), round(ch - bb.y1),
-                                       round(bb.x1), round(ch - bb.y0)]
+                        # pad the hit box (user: "the drag bar is so hard" --
+                        # deck rows are ~10px apart in image px, so +-4 vertical
+                        # stays clear of neighbours while doubling the target)
+                        meta["box"] = [round(bb.x0) - 2, round(ch - bb.y1) - 4,
+                                       round(bb.x1) + 2, round(ch - bb.y0) + 4]
                         tb = w.track.get_window_extent(ren)
                         if getattr(w, "orientation", "horizontal") == "vertical":
                             meta["map"] = {"axis": "y", "min": float(tb.y0),
@@ -388,8 +496,8 @@ class LiveSlot:
                                            "max": float(tb.x1)}
                     elif kind == "button":
                         bb = w.ax.get_window_extent(ren)
-                        meta["box"] = [round(bb.x0), round(ch - bb.y1),
-                                       round(bb.x1), round(ch - bb.y0)]
+                        meta["box"] = [round(bb.x0) - 4, round(ch - bb.y1) - 4,
+                                       round(bb.x1) + 4, round(ch - bb.y0) + 4]
                     elif kind in ("radio", "check"):
                         # one row band per option inside the widget axes:
                         # unambiguous and generous, like the GUI's hit areas

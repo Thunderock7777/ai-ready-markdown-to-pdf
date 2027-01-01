@@ -315,17 +315,28 @@ local function read_meta(p)
   return figs
 end
 
--- animation files: <name>_anim_<k>.gif (python fences, whiteboard builds).
--- Mirrors find_figures but for the inline auto-playing GIFs the atexit hook
--- exports (the whiteboard-HTML representation of a Matplotlib animation).
+-- animation artifacts: <name>_anim_<k>.frames sidecars (the player frames the
+-- atexit hook dumps for whiteboard-HTML builds) or, for stale caches and
+-- failed frame dumps, plain <name>_anim_<k>.gif files. A sidecar wins when
+-- both exist for one animation.
 local function find_anims(name)
-  local found = {}
+  local by_n = {}
   for _, f in ipairs(pandoc.system.list_directory(CACHE_DIR)) do
-    local n = f:match("^" .. name .. "_anim_(%d+)%.gif$")
+    local n = f:match("^" .. name .. "_anim_(%d+)%.frames$")
     if n then
-      found[#found + 1] = { n = tonumber(n), path = CACHE_DIR .. "/" .. f }
+      local cur = by_n[tonumber(n)]
+      if not cur or cur.kind == "gif" then
+        by_n[tonumber(n)] = { n = tonumber(n), kind = "frames", path = CACHE_DIR .. "/" .. f }
+      end
+    else
+      local g = f:match("^" .. name .. "_anim_(%d+)%.gif$")
+      if g and not by_n[tonumber(g)] then
+        by_n[tonumber(g)] = { n = tonumber(g), kind = "gif", path = CACHE_DIR .. "/" .. f }
+      end
     end
   end
+  local found = {}
+  for _, x in pairs(by_n) do found[#found + 1] = x end
   table.sort(found, function(a, b) return a.n < b.n end)
   local paths = {}
   for i, x in ipairs(found) do paths[i] = x.path end
@@ -637,14 +648,66 @@ def _install_mpl():
                             _fps = max(1, min(50, round(1000.0 / _ani.interval)))
                     except Exception:
                         pass
-                    _gif = f"{_PREFIX}_anim_{next(_acnt)}.gif"
-                    # NOTE: PillowWriter is NOT a context manager (mpl 3.10
-                    # probe) -- pass the writer instance straight to save().
-                    _ani.save(_gif, writer=PillowWriter(fps=_fps))
-                    if os.path.getsize(_gif) > 5 * 1024 * 1024:
-                        print("[code-fence-runner] animation GIF is large ("
-                              + str(os.path.getsize(_gif) // (1024 * 1024))
-                              + " MB); consider fewer frames", file=sys.stderr)
+                    # Open-ended animations (frames=None, e.g. widget-driven
+                    # ones) have _save_count=None -> new_saved_frame_seq() is
+                    # INFINITE on mpl 3.10, so ani.save() would run until the
+                    # 30s watchdog kills the fence (probe-verified). Bound
+                    # those to 40 frames; finite-frame animations keep theirs.
+                    if getattr(_ani, "_save_count", None) is None:
+                        _ani._save_count = 40
+                    _k = next(_acnt)
+                    # Frames FIRST, time-budgeted: the HTML player supersedes
+                    # the GIF anyway, and heavy interactive scenes (dozens of
+                    # artists, slow draws) can blow the 30s watchdog on the
+                    # full GIF encode alone (probe: the case10 physics fence).
+                    # Stop the dump at the budget, keeping >=2 frames so the
+                    # player still works; the GIF is written only when the
+                    # dump failed, staying the html pass's fallback artifact.
+                    # No tight bbox per frame: a moving plot would change the
+                    # crop and jitter the player. new_saved_frame_seq()
+                    # replays _save_seq after a save() and regenerates frames
+                    # when cache_frame_data=False (both mpl 3.10 probe-verified).
+                    import time as _time
+                    # The poster capture above drew frame 0 into _save_seq
+                    # (cache_frame_data=True), and new_saved_frame_seq()
+                    # prefers that stale one-entry cache over regenerating
+                    # (probe-verified: 1 frame instead of 60). Reset it so
+                    # the dump regenerates the real sequence.
+                    if hasattr(_ani, "_save_seq"):
+                        _ani._save_seq = []
+                    _t0 = _time.monotonic()
+                    _n = 0
+                    try:
+                        for _fd in itertools.islice(_ani.new_saved_frame_seq(), 60):
+                            _ani._draw_frame(_fd)
+                            _orig(_fig, f"{_PREFIX}_anim_{_k}_{_n:03d}.png")
+                            _n += 1
+                            if _n >= 2 and _time.monotonic() - _t0 > 15.0:
+                                break
+                        if _n >= 2:
+                            with open(f"{_PREFIX}_anim_{_k}.frames", "w",
+                                      encoding="utf-8") as _ff:
+                                _ff.write("fps=%d\ncount=%d\n" % (_fps, _n))
+                        else:
+                            _n = 0
+                    except Exception as _e2:
+                        _n = 0
+                        print("[code-fence-runner] could not dump animation frames:",
+                              _e2, file=sys.stderr)
+                    if _n == 0:
+                        try:
+                            if hasattr(_ani, "_save_seq"):
+                                _ani._save_seq = []   # partial dump frames
+                            _gif = f"{_PREFIX}_anim_{_k}.gif"
+                            # NOTE: PillowWriter is NOT a context manager (mpl 3.10
+                            # probe) -- pass the writer instance straight to save().
+                            _ani.save(_gif, writer=PillowWriter(fps=_fps))
+                            if os.path.getsize(_gif) > 5 * 1024 * 1024:
+                                print("[code-fence-runner] animation GIF is large ("
+                                      + str(os.path.getsize(_gif) // (1024 * 1024))
+                                      + " MB); consider fewer frames", file=sys.stderr)
+                        except Exception as _e:
+                            print("[code-fence-runner] could not build animation GIF:", _e, file=sys.stderr)
                 except Exception as _e:
                     print("[code-fence-runner] could not build animation GIF:", _e, file=sys.stderr)
         for _num in list(plt.get_fignums()):
@@ -2788,9 +2851,12 @@ local function render(el, spec, res, doc_state)
     end
   end
 
-  -- Matplotlib animations (whiteboard HTML): inline auto-playing GIFs on the
-  -- MAIN PAGE -- no player tab, no blob. The PDF keeps the static poster
-  -- below (XeLaTeX cannot embed animated GIFs).
+  -- Matplotlib animations (whiteboard HTML): an interactive play/pause +
+  -- scrub player on the MAIN PAGE -- no player tab, no blob. The run leaves
+  -- a .frames sidecar (player frames) and skips the GIF; the html pass turns
+  -- the figure below into the player (see html-collapsible-boxes.lua). The
+  -- PDF keeps the static poster below (XeLaTeX cannot embed GIFs). A stale
+  -- cache (plain GIF, no sidecar) embeds the GIF as the passive fallback.
   local wb_anims = {}
   if doc_state and doc_state.is_whiteboard_html and a["figures"] ~= "false" then
     wb_anims = res.anims or {}
@@ -2854,9 +2920,14 @@ local function render(el, spec, res, doc_state)
 
   for _, gp in ipairs(wb_anims) do
     if file_exists(gp) then
+      -- A .frames sidecar means the run dumped player frames and skipped the
+      -- GIF (time-budgeted export); point includegraphics at the (absent) GIF
+      -- path so the html pass upgrades it to the player before anything tries
+      -- to embed a file. Plain GIF entries (stale cache) embed as before.
+      local embed = gp:match("%.frames$") and (gp:gsub("%.frames$", ".gif")) or gp
       local opts = "keepaspectratio,width=" .. fig_width_latex()
       blocks[#blocks + 1] = pandoc.RawBlock("latex",
-        "\\begin{md2pdffig}\n\\begin{center}\\includegraphics[" .. opts .. "]{" .. gp
+        "\\begin{md2pdffig}\n\\begin{center}\\includegraphics[" .. opts .. "]{" .. embed
         .. "}\\end{center}\n\\end{md2pdffig}")
     end
   end

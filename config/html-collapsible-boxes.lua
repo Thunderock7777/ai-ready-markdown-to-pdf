@@ -400,19 +400,19 @@ function Pandoc(doc)
       return d:walk({ Image = function(img)
         local attr = img.attr
         local w = attr.attributes["width"]
-        -- pandoc's latex reader KEEPS \includegraphics widths verbatim, but a
-        -- LaTeX-escaped value ("100\%") is not valid CSS -- the writer drops
-        -- it. Unescape it ("100%") so the universal figure width lands as
-        -- style; an explicit width ("50\%" -> "50%") is preserved too, a
-        -- genuinely unescaped width is left alone, and a missing width
-        -- defaults to 100%.
+        -- pandoc's latex reader maps "0.5\linewidth" -> "50%" (already valid
+        -- CSS), but leaves "\linewidth" verbatim -- which the html writer
+        -- drops. Turn "\linewidth" into "100%" so the universal figure width
+        -- lands as style; also unescape legacy "100\%" -> "100%", while
+        -- leaving valid CSS widths ("50%", "10cm") untouched.
         local new_w
         if w then
-          -- unescape ONLY "\%" -> "%"; leave e.g. "0.6\linewidth" untouched
-          -- (Lua patterns: literal backslash = \\, literal % = %% in BOTH
-          -- the pattern and the replacement string)
-          new_w = w:gsub("\\%%", "%%")
-          if new_w == w then return nil end
+          if w == "\\linewidth" then
+            new_w = "100%"
+          else
+            new_w = w:gsub("\\%%", "%%")    -- only "\%" -> "%"
+            if new_w == w then return nil end
+          end
         else
           new_w = "100%"
         end

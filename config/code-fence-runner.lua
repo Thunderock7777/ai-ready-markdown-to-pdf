@@ -2758,14 +2758,20 @@ local function render(el, spec, res, doc_state)
   -- UNIVERSAL FIGURE WIDTH: every generated figure (svg fence, mermaid,
   -- matplotlib poster, animation GIF) spans 100% of the text width in BOTH
   -- PDF and HTML unless the fence carries an explicit width= attribute --
-  -- one knob for every format. graphicx takes width=100\%; pandoc's Image
-  -- width attribute takes the plain "100%" and maps it to CSS width.
+  -- one knob for every format. graphicx takes width=\linewidth (NOT
+  -- "100\%": a LaTeX-escaped percent collapses \includegraphics to a 0.1pt
+  -- dot -- probe-verified with xelatex + pymupdf bboxlog). A percentage
+  -- attribute ("50%") is converted to the equivalent fraction
+  -- ("0.5\linewidth"), which pandoc's latex reader also maps to CSS 50%.
   local function fig_width_latex()
     if a["width"] then
-      -- escape % so LaTeX doesn't read it as a comment (width="50%")
-      return a["width"]:gsub("%%", "\\%%")
+      local pct = a["width"]:match("^(%d+)%%$")
+      if pct then
+        return tostring(tonumber(pct) / 100) .. "\\linewidth"
+      end
+      return a["width"]                      -- e.g. "10cm", "0.5\linewidth"
     end
-    return "100\\%"
+    return "\\linewidth"
   end
 
   -- svg fence, whiteboard HTML: embed the RAW svg as a data-URI <img> (pandoc
@@ -2810,7 +2816,7 @@ local function render(el, spec, res, doc_state)
   for _, p in ipairs(figs) do
     if file_exists(to_os_path(p)) or file_exists(p) then
       local img_attr = pandoc.Attr("", {}, {})
-      img_attr.attributes["width"] = a["width"] or "100%"   -- universal figure width
+      img_attr.attributes["width"] = a["width"] or "\\linewidth"   -- universal figure width
       local img = pandoc.Image({}, p, "", img_attr)
       local wb = doc_state and doc_state.is_whiteboard_html
       if a["caption"] and pandoc.Figure then

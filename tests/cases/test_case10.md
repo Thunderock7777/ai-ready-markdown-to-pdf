@@ -239,3 +239,90 @@ flowchart LR
 
 * **Without borders/titles:** Drop the `subgraph` wrappers and just define two sets of nodes with distinct IDs (`A1 --> A2` and `B1 --> B2`); Mermaid lays out disconnected graphs next to each other in the same canvas.
 * **Caveat for your pipeline:** Your `mermaid_command` compiles each fence to a single `<prefix>_1.pdf` file[cite: 9]. The `subgraph` trick produces **one combined image** containing both flowcharts—if you want two separate figures with independent captions or page breaks, split them into two separate `mermaid` fences.
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.animation import FuncAnimation
+from matplotlib.widgets import Slider, Button
+
+x = np.linspace(0, 6 * np.pi, 600)
+x0 = 2 * np.pi
+dt = 0.03  # seconds per frame (matches interval=30 ms)
+
+# Initial parameters
+init_amp = 1.0
+init_k = 1.0
+init_omega = 2.0
+state = {"phase": 0.0, "running": True}
+
+fig, ax = plt.subplots(figsize=(7.2, 5.0))
+fig.subplots_adjust(left=0.12, right=0.95, top=0.90, bottom=0.28)
+
+y_init = init_amp * np.sin(init_k * x)
+y0_init = init_amp * np.sin(init_k * x0)
+(line,) = ax.plot(x, y_init, color="#1f77b4", lw=2.4, label=r"$A\sin(kx - \phi)$")
+(stem,) = ax.plot([x0, x0], [0.0, y0_init], color="#d62728", lw=1.5, ls=":")
+(marker,) = ax.plot([x0], [y0_init], "o", color="#d62728", ms=7, mec="white", mew=1.2, label=r"Phase at $x = 2\pi$")
+
+ax.set_xlim(0, 6 * np.pi)
+ax.set_ylim(-2.2, 2.2)
+ax.set_xticks([i * np.pi for i in range(7)])
+ax.set_xticklabels(["0", r"$\pi$", r"$2\pi$", r"$3\pi$", r"$4\pi$", r"$5\pi$", r"$6\pi$"])
+ax.grid(True, linestyle="--", alpha=0.5)
+ax.axhline(0, color="#9ca3af", lw=0.8)
+ax.set_xlabel("Position x (rad)")
+ax.set_ylabel("Amplitude y(x, t)")
+ax.set_title("Interactive Traveling Wave Animation", fontweight="bold")
+ax.legend(loc="upper right")
+
+# Sliders and Play/Pause button
+ax_amp = fig.add_axes([0.16, 0.16, 0.62, 0.03])
+ax_k   = fig.add_axes([0.16, 0.11, 0.62, 0.03])
+ax_w   = fig.add_axes([0.16, 0.06, 0.62, 0.03])
+ax_btn = fig.add_axes([0.82, 0.06, 0.13, 0.13])
+
+s_amp = Slider(ax_amp, "Amplitude A", 0.1, 2.0, valinit=init_amp)
+s_k   = Slider(ax_k,   "Wavenumber k", 0.25, 3.0, valinit=init_k)
+s_w   = Slider(ax_w,   "Speed ω", -6.0, 6.0, valinit=init_omega)
+btn   = Button(ax_btn, "Pause")
+
+
+def redraw():
+    A = s_amp.val
+    k = s_k.val
+    phi = state["phase"]
+    y = A * np.sin(k * x - phi)
+    y0 = A * np.sin(k * x0 - phi)
+    line.set_ydata(y)
+    stem.set_data([x0, x0], [0.0, y0])
+    marker.set_data([x0], [y0])
+
+
+def update(_frame):
+    if state["running"]:
+        state["phase"] = (state["phase"] + s_w.val * dt) % (2 * np.pi)
+        redraw()
+    return (line, stem, marker)
+
+
+def on_slider(_val):
+    redraw()
+    fig.canvas.draw_idle()
+
+
+def toggle_play(_event):
+    state["running"] = not state["running"]
+    btn.label.set_text("Pause" if state["running"] else "Play")
+    fig.canvas.draw_idle()
+
+
+s_amp.on_changed(on_slider)
+s_k.on_changed(on_slider)
+s_w.on_changed(on_slider)
+btn.on_clicked(toggle_play)
+
+# blit=False prevents slider/button redraw glitches across desktop backends
+ani = FuncAnimation(fig, update, interval=int(dt * 1000), blit=False, cache_frame_data=False)
+
+plt.show()
+```

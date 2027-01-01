@@ -1,0 +1,634 @@
+"""Live matplotlib server for `compile.py --serve` (whiteboard_html layouts).
+
+Every python fence in the built HTML carries a `div.md2pdf-live` marker whose
+data-live-src is the base64-encoded fence source (emitted by code-fence-runner
+under MD2PDF_LIVE=1, transformed by html-collapsible-boxes.lua). This server
+
+  1. runs each fence source in-process under a capture hook set (same pattern
+     as the compile-time fence runner: Animation.__init__ + widget __init__ +
+     plt.show patches), keeping figure/widget/animation references;
+  2. serves the whiteboard HTML with live.js injected, plus per-slot endpoints
+     for figure PNGs, widget metadata and event dispatch.
+
+The client runtime (live.js, embedded below) builds real HTML controls for
+every captured matplotlib widget -- sliders fire on_changed via set_val,
+buttons fire their clicked callbacks through CallbackRegistry.process with a
+synthesized MouseEvent, radios/checks/textboxes use their public setters, and
+canvas clicks are delivered through fig.canvas.button_press_event with proper
+xdata/ydata. A server-side ticker advances FuncAnimations frame by frame so
+widget fences and plain animation fences both stay alive.
+
+Stdlib only. Trust model: identical to a normal compile -- the fences already
+passed the code-trust confirmation at build time; --serve merely runs them
+again, in this process, on the user's machine. An uncancellable infinite loop
+in user code would hang that slot's worker thread (the server itself survives;
+Ctrl+C exits).
+"""
+import argparse
+import base64
+import io
+import json
+import re
+import struct
+import sys
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+# ---------------------------------------------------------------------------
+# client runtime (served at /live.js)
+# ---------------------------------------------------------------------------
+LIVE_JS = r"""
+(function () {
+  var CSS = [
+    '.md2pdf-live{border:1px solid #d0d7de;border-radius:8px;padding:10px;margin:1em 0;background:#fff}',
+    '.md2pdf-live-ctl{display:flex;flex-direction:column;gap:6px;margin:8px auto;max-width:760px;font:inherit}',
+    '.md2pdf-live-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
+    '.md2pdf-live-row label{min-width:9em;font-weight:600}',
+    '.md2pdf-live-row input[type=range]{flex:1 1 auto;min-width:140px}',
+    '.md2pdf-live-val{min-width:4.5em;font-variant-numeric:tabular-nums;text-align:right}',
+    '.md2pdf-live-fig{cursor:crosshair}',
+    '.md2pdf-live-status{font-size:0.85em;color:#57606a}',
+    '.md2pdf-live-transport{display:flex;gap:8px;align-items:center;margin-top:6px}'
+  ].join('\n');
+  var st = document.createElement('style');
+  st.textContent = CSS;
+  document.head.appendChild(st);
+
+  function post(n, ev) {
+    fetch('/live/' + n + '/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(ev)
+    }).catch(function () {});
+  }
+
+  function makeControl(n, w) {
+    var row = document.createElement('div');
+    row.className = 'md2pdf-live-row';
+    if (w.kind === 'slider') {
+      var lab = document.createElement('label');
+      lab.textContent = w.label;
+      var inp = document.createElement('input');
+      inp.type = 'range';
+      inp.min = w.valmin; inp.max = w.valmax; inp.value = w.valinit;
+      if (w.valstep) inp.step = w.valstep;
+      var val = document.createElement('span');
+      val.className = 'md2pdf-live-val';
+      val.textContent = Number(w.valinit).toFixed(w.valstep ? String(w.valstep).split('.')[1] ? String(w.valstep).split('.')[1].length : 0 : 2);
+      inp.addEventListener('input', function () {
+        val.textContent = inp.value;
+        post(n, { kind: 'slider', id: w.id, value: parseFloat(inp.value) });
+      });
+      row.appendChild(lab); row.appendChild(inp); row.appendChild(val);
+    } else if (w.kind === 'button') {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = w.label;
+      b.style.cssText = 'padding:0.2em 1em;cursor:pointer';
+      b.addEventListener('click', function () { post(n, { kind: 'button', id: w.id }); });
+      row.appendChild(b);
+    } else if (w.kind === 'radio') {
+      var rl = document.createElement('label');
+      rl.textContent = 'Mode';
+      row.appendChild(rl);
+      (w.labels || []).forEach(function (t, i) {
+        var wrap = document.createElement('span');
+        var r = document.createElement('input');
+        r.type = 'radio'; r.name = 'live-radio-' + n + '-' + w.id;
+        if (i === w.active) r.checked = true;
+        r.addEventListener('change', function () { post(n, { kind: 'radio', id: w.id, index: i }); });
+        var t2 = document.createElement('span');
+        t2.textContent = ' ' + t + ' ';
+        wrap.appendChild(r); wrap.appendChild(t2);
+        row.appendChild(wrap);
+      });
+    } else if (w.kind === 'check') {
+      var cl = document.createElement('label');
+      cl.textContent = 'Toggles';
+      row.appendChild(cl);
+      (w.labels || []).forEach(function (t, i) {
+        var wrap = document.createElement('span');
+        var c = document.createElement('input');
+        c.type = 'checkbox';
+        if (w.status && w.status[i]) c.checked = true;
+        c.addEventListener('change', function () { post(n, { kind: 'check', id: w.id, index: i }); });
+        var t2 = document.createElement('span');
+        t2.textContent = ' ' + t + ' ';
+        wrap.appendChild(c); wrap.appendChild(t2);
+        row.appendChild(wrap);
+      });
+    } else if (w.kind === 'textbox') {
+      var tl = document.createElement('label');
+      tl.textContent = w.label || 'Value';
+      var ti = document.createElement('input');
+      ti.type = 'text';
+      ti.value = w.text || '';
+      ti.style.cssText = 'flex:1 1 auto;min-width:120px';
+      ti.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') post(n, { kind: 'textbox', id: w.id, value: ti.value });
+      });
+      row.appendChild(tl); row.appendChild(ti);
+    }
+    return row;
+  }
+
+  function buildPanel(el, slot, n) {
+    el.hidden = false;
+    el.innerHTML = '';
+    var figs = [];
+    (slot.figures || []).forEach(function (f, fi) {
+      var img = document.createElement('img');
+      img.className = 'md2pdf-live-fig';
+      img.alt = 'live matplotlib figure ' + (fi + 1) + ' (click to interact)';
+      img.style.cssText = 'width:100%;max-width:100%;height:auto;display:block;margin:0.4em auto';
+      img.src = '/live/' + n + '/fig.png?f=' + fi + '&r=0';
+      img.addEventListener('click', function (ev) {
+        var r = img.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return;
+        post(n, {
+          kind: 'canvas_click', fig: fi,
+          x: (ev.clientX - r.left) / r.width,
+          y: (ev.clientY - r.top) / r.height
+        });
+      });
+      el.appendChild(img);
+      figs.push(img);
+    });
+    var ctl = document.createElement('div');
+    ctl.className = 'md2pdf-live-ctl';
+    (slot.widgets || []).forEach(function (w) { ctl.appendChild(makeControl(n, w)); });
+    var tr = document.createElement('div');
+    tr.className = 'md2pdf-live-transport';
+    var status = document.createElement('span');
+    status.className = 'md2pdf-live-status';
+    status.textContent = slot.status || '';
+    tr.appendChild(status);
+    ctl.appendChild(tr);
+    el.appendChild(ctl);
+
+    var lastRev = -1;
+    setInterval(function () {
+      fetch('/live/' + n + '/rev').then(function (r) { return r.json(); }).then(function (s) {
+        status.textContent = (s.status || '') + (s.error ? ' | ' + s.error : '');
+        if (s.rev !== lastRev) {
+          lastRev = s.rev;
+          figs.forEach(function (img, fi) {
+            img.src = '/live/' + n + '/fig.png?f=' + fi + '&r=' + s.rev;
+          });
+        }
+      }).catch(function () {});
+    }, 300);
+  }
+
+  fetch('/live/meta').then(function (r) { return r.json(); }).then(function (meta) {
+    var slots = meta.slots || [];
+    var els = document.querySelectorAll('.md2pdf-live');
+    for (var i = 0; i < els.length && i < slots.length; i++) {
+      buildPanel(els[i], slots[i], i);
+    }
+  }).catch(function () {});
+})();
+"""
+
+# ---------------------------------------------------------------------------
+# slot runtime
+# ---------------------------------------------------------------------------
+_EXEC_LOCK = threading.Lock()          # matplotlib global state: one exec at a time
+_WIDGET_CLASSES = ("Slider", "Button", "RadioButtons", "CheckButtons", "TextBox")
+_WIDGET_KINDS = {"Slider": "slider", "Button": "button", "RadioButtons": "radio",
+                 "CheckButtons": "check", "TextBox": "textbox"}
+
+
+class LiveSlot:
+    """One python fence: exec under hooks, then serve figure/widgets/events."""
+
+    def __init__(self, idx: int, source: str):
+        self.idx = idx
+        self.source = source
+        self.lock = threading.Lock()
+        self.ready = threading.Event()
+        self._stop = threading.Event()
+        self.status = "starting"
+        self.error = None
+        self.rev = 0
+        self.dirty = False
+        self.playing = True
+        self.widgets = []               # metadata dicts for the client
+        self._widget_objs = []          # (widget, kind) parallel to widgets
+        self.figures = []
+        self._png_cache = {}
+        self._globals = None
+        self.anims = []                 # (ani, cycle_iter)
+        self._tick_interval = 0.25
+        self._threads = []
+
+    # -- exec ---------------------------------------------------------------
+    def start(self):
+        t = threading.Thread(target=self._run, name=f"live-exec-{self.idx}", daemon=True)
+        t.start()
+        self._threads.append(t)
+        # The ticker always starts: it waits for exec to finish (ready) and
+        # exits if the fence turned out to have no animation.
+        tk = threading.Thread(target=self._ticker, name=f"live-tick-{self.idx}", daemon=True)
+        tk.start()
+        self._threads.append(tk)
+
+    def _run(self):
+        try:
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+            import matplotlib.widgets as W
+            from matplotlib.animation import Animation
+
+            captured_widgets = []
+            captured_anims = []
+
+            hooks = []
+            def _hook(cls, attr, fn):
+                orig = getattr(cls, attr)
+                setattr(cls, attr, fn)
+                hooks.append((cls, attr, orig))
+
+            try:
+                with _EXEC_LOCK:
+                    plt.close("all")
+                    # widget capture
+                    for cname in _WIDGET_CLASSES:
+                        cls = getattr(W, cname, None)
+                        if cls is None:
+                            continue
+                        orig_init = cls.__init__
+                        kind = _WIDGET_KINDS[cname]
+                        def _mk(orig_init, kind):
+                            def _init(self, *a, **k):
+                                r = orig_init(self, *a, **k)
+                                captured_widgets.append((self, kind))
+                                return r
+                            return _init
+                        _hook(cls, "__init__", _mk(orig_init, kind))
+                    # animation capture (strong refs, same as the compile runner)
+                    _ani_init = Animation.__init__
+                    def _ani_hook(self, *a, **k):
+                        r = _ani_init(self, *a, **k)
+                        captured_anims.append(self)
+                        return r
+                    _hook(Animation, "__init__", _ani_hook)
+                    # plt.show: keep figures alive, never open a GUI
+                    def _show(*a, **k):
+                        pass
+                    _hook(plt, "show", _show)
+
+                    g = {"__name__": f"__live_{self.idx}__"}
+                    self._globals = g
+                    exec(compile(self.source, f"<live-fence-{self.idx}>", "exec"), g)
+                    # Collect figures INSIDE the exec lock: the next slot's
+                    # exec does plt.close("all") under the same lock, which
+                    # would otherwise wipe figures this slot has not taken yet.
+                    figs = [plt.figure(n) for n in plt.get_fignums()]
+                    plt.close("all")
+            finally:
+                for cls, attr, orig in hooks:
+                    try:
+                        setattr(cls, attr, orig)
+                    except Exception:
+                        pass
+
+            self.figures = figs
+
+            # widget metadata
+            for w, kind in captured_widgets:
+                meta = {"kind": kind, "id": len(self.widgets)}
+                try:
+                    if kind == "slider":
+                        meta.update(label=w.label.get_text(), valmin=float(w.valmin),
+                                    valmax=float(w.valmax), valinit=float(w.valinit),
+                                    valstep=float(w.valstep) if w.valstep else None,
+                                    val=float(w.val))
+                    elif kind == "button":
+                        meta.update(label=w.label.get_text())
+                    elif kind == "radio":
+                        meta.update(labels=[t.get_text() for t in w.labels],
+                                    active=int(w.index_selected or 0))
+                    elif kind == "check":
+                        meta.update(labels=[t.get_text() for t in w.labels])
+                        try:
+                            meta["status"] = [bool(s) for s in w.get_status()]
+                        except Exception:
+                            meta["status"] = []
+                    elif kind == "textbox":
+                        lab = w.label
+                        meta.update(label=lab.get_text() if hasattr(lab, "get_text") else str(lab),
+                                    text=str(getattr(w, "text", "")))
+                except Exception as exc:
+                    meta["error"] = f"{type(exc).__name__}: {exc}"
+                self.widgets.append(meta)
+                self._widget_objs.append((w, kind))
+
+            # animation frame sequences (ticker)
+            tick_intervals = []
+            for ani in captured_anims:
+                try:
+                    if getattr(ani, "_save_count", None) is None:
+                        ani._save_count = 40
+                    if hasattr(ani, "_save_seq"):
+                        ani._save_seq = []
+                    import itertools
+                    seq = list(itertools.islice(ani.new_saved_frame_seq(), 60))
+                    if seq:
+                        self.anims.append((ani, itertools.cycle(seq)))
+                        if ani.interval:
+                            tick_intervals.append(ani.interval / 1000.0)
+                except Exception:
+                    pass
+            if tick_intervals:
+                self._tick_interval = max(0.05, min(1.0, min(tick_intervals)))
+
+            self.status = f"live ({len(self.figures)} figure(s), {len(self.widgets)} widget(s))"
+        except Exception as exc:
+            self.error = f"{type(exc).__name__}: {exc}"
+            self.status = "failed to start"
+        finally:
+            self.ready.set()
+
+    # -- ticker ---------------------------------------------------------------
+    def _ticker(self):
+        # wait for exec to finish before touching figures
+        self.ready.wait(timeout=120)
+        if not self.anims:
+            return
+        while not self._stop.is_set():
+            if self.playing and self.anims and not self.error:
+                with self.lock:
+                    for ani, cyc in self.anims:
+                        try:
+                            ani._draw_frame(next(cyc))
+                        except Exception:
+                            pass
+                    self.dirty = True
+                    self.rev += 1
+                time.sleep(self._tick_interval)
+            else:
+                time.sleep(0.25)
+
+    # -- rendering --------------------------------------------------------------
+    def figure_png(self, fi: int) -> bytes:
+        with self.lock:
+            if fi >= len(self.figures):
+                return b""
+            key = fi
+            if self.dirty or key not in self._png_cache:
+                fig = self.figures[fi]
+                fig.canvas.draw()
+                buf = io.BytesIO()
+                fig.savefig(buf, format="png")
+                self._png_cache[key] = buf.getvalue()
+                self.dirty = False
+            return self._png_cache[key]
+
+    def figure_sizes(self):
+        # NOTE: no lock here -- meta() calls this while ALREADY holding
+        # self.lock, and threading.Lock is not reentrant (nested acquire
+        # self-deadlocked /live/meta, probe-verified).
+        out = []
+        for fig in self.figures:
+            try:
+                w, h = fig.canvas.get_width_height()
+            except Exception:
+                w = h = 0
+            out.append({"w": w, "h": h})
+        return out
+
+    # -- events -----------------------------------------------------------------
+    def handle_event(self, ev: dict):
+        with self.lock:
+            kind = ev.get("kind")
+            try:
+                if kind == "transport":
+                    self.playing = bool(ev.get("playing"))
+                elif kind == "canvas_click":
+                    # FigureCanvasAgg has no button_press_event helper (mpl
+                    # 3.10 probe): synthesize the MouseEvent, attach data
+                    # coords from the containing axes, and process the
+                    # callback signal directly -- same path the GUI backends
+                    # use, so mpl_connect("button_press_event") handlers
+                    # (case10's physics fence) receive a real event.
+                    from matplotlib.backend_bases import MouseEvent, MouseButton
+                    fig = self.figures[int(ev.get("fig", 0))]
+                    cw, ch = fig.canvas.get_width_height()
+                    fx = float(ev.get("x", 0.0))
+                    fy = float(ev.get("y", 0.0))
+                    x, y = fx * cw, (1.0 - fy) * ch
+                    e = MouseEvent("button_press_event", fig.canvas, x, y,
+                                   button=MouseButton.LEFT)
+                    xd = yd = None
+                    for a in reversed(fig.axes):
+                        if a.contains_point((x, y)):
+                            xd, yd = a.transData.inverted().transform((x, y))
+                            break
+                    e._xdata, e._ydata = xd, yd
+                    fig.canvas.callbacks.process("button_press_event", e)
+                else:
+                    wid = int(ev.get("id", -1))
+                    if 0 <= wid < len(self._widget_objs):
+                        w, wkind = self._widget_objs[wid]
+                        if wkind == "slider":
+                            w.set_val(float(ev.get("value", w.val)))
+                        elif wkind == "button":
+                            from matplotlib.backend_bases import MouseEvent, MouseButton
+                            if self.figures:
+                                e = MouseEvent("button_pressed", self.figures[0].canvas,
+                                               0, 0, button=MouseButton.LEFT)
+                            else:
+                                e = None            # handlers here ignore the event
+                            w._observers.process("clicked", e)
+                        elif wkind == "radio":
+                            w.set_active(int(ev.get("index", 0)))
+                        elif wkind == "check":
+                            w.set_active(int(ev.get("index", 0)))
+                        elif wkind == "textbox":
+                            w.set_val(str(ev.get("value", "")))
+                        self.status = "live (interactive)"
+            except Exception as exc:
+                self.error = f"event {kind} failed: {type(exc).__name__}: {exc}"
+            self.dirty = True
+            self.rev += 1
+        return {"ok": True, "rev": self.rev}
+
+    def meta(self):
+        with self.lock:
+            return {
+                "idx": self.idx,
+                "status": self.status,
+                "error": self.error,
+                "playing": self.playing,
+                "widgets": self.widgets,
+                "figures": self.figure_sizes(),
+            }
+
+    def stop(self):
+        self._stop.set()
+
+
+# ---------------------------------------------------------------------------
+# HTTP layer
+# ---------------------------------------------------------------------------
+class _Server:
+    def __init__(self, html_path: Path, slots):
+        self.html_path = html_path
+        self.slots = slots
+        self._html_cache = None
+
+    def page(self) -> bytes:
+        if self._html_cache is None:
+            text = self.html_path.read_text(encoding="utf-8", errors="replace")
+            inject = '<script src="/live.js"></script>\n'
+            if "</body>" in text:
+                text = text.replace("</body>", inject + "</body>", 1)
+            else:
+                text += inject
+            self._html_cache = text.encode("utf-8")
+        return self._html_cache
+
+
+def _discover_slots(html_path: Path):
+    text = html_path.read_text(encoding="utf-8", errors="replace")
+    sources = re.findall(r'data-live-src="([^"]+)"', text)
+    slots = []
+    for i, b64 in enumerate(sources):
+        try:
+            src = base64.b64decode(b64).decode("utf-8")
+        except Exception:
+            continue
+        slots.append(LiveSlot(i, src))
+    return slots
+
+
+def _make_handler(server: _Server):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):          # quiet: this is a dev tool
+            pass
+
+        def _send(self, code, body, ctype="application/octet-stream"):
+            if isinstance(body, str):
+                body = body.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def do_GET(self):
+            path = self.path.split("?", 1)[0]
+            if path in ("/", "/index.html"):
+                return self._send(200, server.page(), "text/html; charset=utf-8")
+            if path == "/live.js":
+                return self._send(200, LIVE_JS, "text/javascript; charset=utf-8")
+            if path == "/live/meta":
+                # global slot list (live.js hydrates the panels from this)
+                for s in server.slots:
+                    s.ready.wait(timeout=0.2)
+                out = {"slots": [s.meta() for s in server.slots]}
+                return self._send(200, json.dumps(out), "application/json")
+            m = re.match(r"^/live/(\d+)/(meta|rev|fig\.png)$", path)
+            if m:
+                idx, what = int(m.group(1)), m.group(2)
+                if idx >= len(server.slots):
+                    return self._send(404, "no such slot", "text/plain")
+                slot = server.slots[idx]
+                if what == "meta":
+                    # wait briefly for exec so first paint has widgets
+                    slot.ready.wait(timeout=0.2)
+                    return self._send(200, json.dumps(slot.meta()), "application/json")
+                if what == "rev":
+                    return self._send(200, json.dumps({
+                        "rev": slot.rev, "playing": slot.playing,
+                        "status": slot.status, "error": slot.error,
+                    }), "application/json")
+                # fig.png
+                qs = self.path.split("?", 1)[1] if "?" in self.path else ""
+                params = dict(p.split("=", 1) for p in qs.split("&") if "=" in p)
+                fi = int(params.get("f", "0"))
+                png = slot.figure_png(fi)
+                if not png:
+                    return self._send(404, "no figure", "text/plain")
+                return self._send(200, png, "image/png")
+            return self._send(404, "not found", "text/plain")
+
+        def do_POST(self):
+            m = re.match(r"^/live/(\d+)/event$", self.path.split("?", 1)[0])
+            if not m:
+                return self._send(404, "not found", "text/plain")
+            idx = int(m.group(1))
+            if idx >= len(server.slots):
+                return self._send(404, "no such slot", "text/plain")
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                ev = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+            except Exception:
+                ev = {}
+            result = server.slots[idx].handle_event(ev)
+            return self._send(200, json.dumps(result), "application/json")
+
+    return Handler
+
+
+def serve(html_path: Path, port: int = 8765, auto_open: bool = True):
+    """Build slots from the HTML, start the server, block until Ctrl+C."""
+    slots = _discover_slots(html_path)
+    if not slots:
+        print("[serve_live] no live fences found -- was the HTML built with "
+              "MD2PDF_LIVE=1 (compile.py --serve does this)?", file=sys.stderr)
+        return 1
+    server = _Server(html_path, slots)
+    httpd = None
+    for p in range(port, port + 10):
+        try:
+            httpd = ThreadingHTTPServer(("127.0.0.1", p), _make_handler(server))
+            port = p
+            break
+        except OSError:
+            continue
+    if httpd is None:
+        print(f"[serve_live] no free port in {port}..{port + 9}", file=sys.stderr)
+        return 1
+    httpd.daemon_threads = True
+
+    url = f"http://127.0.0.1:{port}/"
+    print(f"[serve_live] {len(slots)} live fence(s) running -- {url}")
+    print("[serve_live] Ctrl+C to stop.")
+    for s in slots:
+        s.start()
+    if auto_open:
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n[serve_live] stopping.")
+    finally:
+        for s in slots:
+            s.stop()
+        httpd.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="Serve a whiteboard HTML build with live matplotlib fences.")
+    ap.add_argument("html", help="path to the built whiteboard .html")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-open", action="store_true", help="do not open a browser")
+    a = ap.parse_args()
+    try:
+        sys.exit(serve(Path(a.html), a.port, auto_open=not a.no_open))
+    except KeyboardInterrupt:
+        sys.exit(130)

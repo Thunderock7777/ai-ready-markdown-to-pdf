@@ -370,7 +370,16 @@ def main() -> None:
                          "skip xelatex/HTML -- used by the OS-independence test suite")
     ap.add_argument("--keep-work", action="store_true",
                     help="keep the temporary work directory for inspection")
+    ap.add_argument("--serve", action="store_true",
+                    help="whiteboard_html only: after building the HTML, start the "
+                         "live matplotlib server (config/serve_live.py) so python "
+                         "fences run with real, interactive widgets in the browser")
+    ap.add_argument("--port", type=int, default=8765,
+                    help="port for --serve (default 8765; +1..+9 on collision)")
     args = ap.parse_args()
+
+    if args.serve and args.no_render:
+        fail("--serve cannot be combined with --no-render (it needs the built HTML)")
 
     # TTY-aware interactive default: code-fence trust prompts (compile.bat's
     # MD2PDF_CONFIRM_*=1 UX) only when BOTH stdin and stdout are a real terminal.
@@ -424,6 +433,17 @@ def main() -> None:
         # html-collapsible-boxes.lua:92 reads this to locate wb-viewer.js when
         # PANDOC_SCRIPT_FILE is bare/relative (compile.bat:371 equivalent).
         env["MD2PDF_CONFIG_DIR"] = str(CONFIG)
+        # --serve: code-fence-runner emits md2pdflive markers for python fences
+        # (and skips the passive frame players); serve_live.py re-runs those
+        # fences with real matplotlib widgets at serve time. Not part of the
+        # fence cache key: render-only difference, cached runs stay valid.
+        # page-layout is injected via -M so --serve works on plain documents
+        # (case files usually carry no ```yaml fence; the whiteboard copy does
+        # -- same value, no conflict when both are present).
+        if args.serve:
+            env["MD2PDF_LIVE"] = "1"
+            print("[compile.py] --serve: page-layout forced to whiteboard_html "
+                  "(live matplotlib fences need the whiteboard shell)")
 
         # cwd = first input's directory -- compile.bat:160 `cd /d "%INPUT_DIR%"`.
         # The filters resolve relative image/asset/side-effect paths against it.
@@ -433,14 +453,15 @@ def main() -> None:
         # Flag string mirrors compile.bat:185 exactly: yaml_metadata_block is
         # DISABLED (the normalizer handles ```yaml metadata fences itself),
         # simple_tables and raw_tex are disabled per the product decision.
-        r = subprocess.run(
-            ["pandoc", *pandoc_inputs,
-             "-f", "markdown-yaml_metadata_block-simple_tables-raw_tex",
-             "--lua-filter", str(CONFIG / "markdown-normalizer.lua"),
-             "--lua-filter", str(CONFIG / "code-fence-runner.lua"),
-             "--wrap=none", "--template", str(CONFIG / "custom.tex"),
-             "-o", str(tex_out)],
-            cwd=str(cwd), env=env)
+        stage1_cmd = ["pandoc", *pandoc_inputs,
+                      "-f", "markdown-yaml_metadata_block-simple_tables-raw_tex",
+                      "--lua-filter", str(CONFIG / "markdown-normalizer.lua"),
+                      "--lua-filter", str(CONFIG / "code-fence-runner.lua"),
+                      "--wrap=none", "--template", str(CONFIG / "custom.tex")]
+        if args.serve:
+            stage1_cmd[1:1] = ["-M", "page-layout=whiteboard_html"]
+        stage1_cmd += ["-o", str(tex_out)]
+        r = subprocess.run(stage1_cmd, cwd=str(cwd), env=env)
         if r.returncode != 0 or not tex_out.exists():
             fail("pandoc failed")
 
@@ -468,7 +489,20 @@ def main() -> None:
             env.update(build_markmap_graph(args.inputs, work, tex_text, env, cwd))
             html_out = whiteboard_html(tex_out, first.stem, work, out_dir, cwd, env, Path(cache))
             print(f"HTML  : {html_out}")
+            if args.serve:
+                sys.path.insert(0, str(CONFIG))
+                import serve_live
+                # Blocks until Ctrl+C; the finally below cleans the work dir.
+                # Browser auto-open only on a real terminal (same TTY rule as
+                # the trust prompt): piped/CI/harness runs stay headless.
+                serve_live.serve(html_out, args.port,
+                                 auto_open=sys.stdout.isatty())
+                return
         else:
+            if args.serve:
+                fail("--serve requires a page-layout: whiteboard_html document "
+                     "(add the ```yaml page-layout fence; see "
+                     "documentation/installation-and-usage.md)")
             if shutil.which("xelatex") is None:
                 fail("xelatex not found on PATH")
             pdf_out = xelatex_to_pdf(tex_out, first.stem, work, out_dir, cwd, env)

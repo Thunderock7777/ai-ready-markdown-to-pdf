@@ -378,47 +378,6 @@ function Math(el)
   return pandoc.Math(el.mathtype, out)
 end
 
--- Interactive animation player (whiteboard HTML): code-fence-runner's Python
--- wrapper leaves each matplotlib animation's frames as <stem>_NNN.png plus a
--- <stem>.frames sidecar (fps, count) next to the animation GIF. A passive GIF
--- <img> cannot be paused or scrubbed in a browser, and mpl's Slider/Button
--- widgets are GUI-only (they never survive headless export), so the frames
--- become a self-contained play/pause + scrub + speed player. Returns nil when
--- the sidecar or any frame is missing (stale cache) -> plain GIF embed.
-local function anim_player_html(gif_src, width_css)
-  local base = (gif_src:gsub("%.gif$", ""))
-  local sidecar = read_text_file(base .. ".frames")
-  if not sidecar then return nil end
-  local fps = tonumber(sidecar:match("fps=(%d+)"))
-  local count = tonumber(sidecar:match("count=(%d+)"))
-  if not fps or not count or count < 2 or count > 200 then return nil end
-  local uris = {}
-  for i = 0, count - 1 do
-    local bin = read_text_file(string.format("%s_%03d.png", base, i))
-    if not bin then return nil end
-    uris[#uris + 1] = "data:image/png;base64," .. b64encode(bin)
-  end
-  -- JS string literals around each URI (the view <img> above needs the bare
-  -- URI): base64 + the data: prefix contain no quotes/backslashes, so double
-  -- quotes are safe delimiters.
-  local js_uris = {}
-  for _, u in ipairs(uris) do js_uris[#js_uris + 1] = '"' .. u .. '"' end
-  return string.format([[
-<div class="md2pdf-anim" data-fps="%s" style="width:100%%;text-align:center;margin:1em 0">
-<img class="md2pdf-anim-view" alt="animation frame 1 of %d (use the player controls below)" src="%s" style="width:%s;max-width:100%%;height:auto">
-<div class="md2pdf-anim-ctl" style="display:flex;flex-wrap:wrap;gap:0.5em;align-items:center;justify-content:center;margin-top:0.4em">
-<button type="button" class="md2pdf-anim-btn" style="padding:0.15em 0.9em;cursor:pointer">Pause</button>
-<input type="range" class="md2pdf-anim-scrub" min="0" max="%d" value="0" step="1" aria-label="animation frame" style="flex:1 1 auto;min-width:120px;max-width:60%%">
-<span class="md2pdf-anim-pos" style="min-width:5.5em;font-variant-numeric:tabular-nums">1 / %d</span>
-<select class="md2pdf-anim-speed" aria-label="playback speed" style="padding:0.1em 0.3em">
-<option value="0.5">0.5&#215;</option><option value="1" selected="selected">1&#215;</option><option value="2">2&#215;</option><option value="4">4&#215;</option>
-</select>
-</div>
-</div>
-<script>(function(){var F=[%s];var s=document.currentScript,root=s&&s.previousElementSibling;if(!root||F.length<2)return;var v=root.querySelector(".md2pdf-anim-view"),b=root.querySelector(".md2pdf-anim-btn"),r=root.querySelector(".md2pdf-anim-scrub"),p=root.querySelector(".md2pdf-anim-pos"),q=root.querySelector(".md2pdf-anim-speed"),fps=parseFloat(root.getAttribute("data-fps"))||10,i=0,t=null,N=F.length;r.max=N-1;function show(k){i=((k%%N)+N)%%N;v.src=F[i];r.value=i;p.textContent=(i+1)+" / "+N}function step(){show(i+1)}function play(){if(t!==null)return;t=setInterval(step,Math.max(20,Math.round(1000/(fps*(parseFloat(q.value)||1)))));b.textContent="Pause"}function pause(){if(t!==null){clearInterval(t);t=null}b.textContent="Play"}b.addEventListener("click",function(){if(t!==null){pause()}else{play()}});r.addEventListener("input",function(){pause();show(parseInt(r.value,10)||0)});q.addEventListener("change",function(){if(t!==null){pause();play()}});if(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches){pause()}else{play()}})();</script>]],
-    tostring(fps), count, uris[1], width_css, count - 1, count, table.concat(js_uris, ","))
-end
-
 function Pandoc(doc)
   load_tex_metadata()
   annot_box_counter = 0
@@ -437,29 +396,22 @@ function Pandoc(doc)
   -- fence figures take the preprocessor path and are NOT wrapped, so they
   -- keep their natural size.
   doc = doc:walk({ Div = function(d)
-    if d.classes:includes("md2pdffig") then
-      -- Interactive animation player: when the figure is one of code-fence-
-      -- runner's animation GIFs and the run left a .frames sidecar, replace
-      -- the passive <img> with a play/pause + scrub + speed player (see
-      -- anim_player_html). Stale caches without a sidecar fall through to
-      -- the plain GIF embed below.
-      local gif_img
-      d:walk({ Image = function(img)
-        if not gif_img and img.src:match("%.gif$") then gif_img = img end
-      end })
-      if gif_img then
-        local w = gif_img.attr.attributes["width"]
-        local css_w
-        if not w or w == "\\linewidth" then
-          css_w = "100%"
-        elseif w:match("^(%d+)%%$") then
-          css_w = w
-        else
-          css_w = w:gsub("\\%%", "%%")    -- legacy "100\%" -> "100%"; rest passes through
-        end
-        local player = anim_player_html(gif_img.src, css_w)
-        if player then return pandoc.RawBlock("html", player) end
+    if d.classes:includes("md2pdflive") then
+      -- LIVE-SERVE: code-fence-runner's md2pdflive marker (base64 fence
+      -- source on one line) becomes the div serve_live.py discovers from the
+      -- built HTML and live.js hydrates with the real widget controls.
+      local parts = {}
+      for _, b in ipairs(d.content) do
+        local s = pandoc.utils.stringify(b)
+        if s and s ~= "" then parts[#parts + 1] = s end
       end
+      local src = table.concat(parts, ""):gsub("%s+", "")
+      if src == "" then return nil end
+      return pandoc.RawBlock("html", string.format(
+        '<div class="md2pdf-live" data-live-src="%s" hidden>'
+        .. '<div class="md2pdf-live-status">live figure: starting...</div></div>', src))
+    end
+    if d.classes:includes("md2pdffig") then
       return d:walk({ Image = function(img)
         local attr = img.attr
         local w = attr.attributes["width"]

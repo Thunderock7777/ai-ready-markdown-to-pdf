@@ -315,28 +315,17 @@ local function read_meta(p)
   return figs
 end
 
--- animation artifacts: <name>_anim_<k>.frames sidecars (the player frames the
--- atexit hook dumps for whiteboard-HTML builds) or, for stale caches and
--- failed frame dumps, plain <name>_anim_<k>.gif files. A sidecar wins when
--- both exist for one animation.
+-- animation artifacts: <name>_anim_<k>.gif -- the passive auto-playing GIF
+-- the atexit hook exports for whiteboard-HTML builds (the interactive window
+-- lives in compile.py --serve / serve_live.py, not here).
 local function find_anims(name)
-  local by_n = {}
+  local found = {}
   for _, f in ipairs(pandoc.system.list_directory(CACHE_DIR)) do
-    local n = f:match("^" .. name .. "_anim_(%d+)%.frames$")
+    local n = f:match("^" .. name .. "_anim_(%d+)%.gif$")
     if n then
-      local cur = by_n[tonumber(n)]
-      if not cur or cur.kind == "gif" then
-        by_n[tonumber(n)] = { n = tonumber(n), kind = "frames", path = CACHE_DIR .. "/" .. f }
-      end
-    else
-      local g = f:match("^" .. name .. "_anim_(%d+)%.gif$")
-      if g and not by_n[tonumber(g)] then
-        by_n[tonumber(g)] = { n = tonumber(g), kind = "gif", path = CACHE_DIR .. "/" .. f }
-      end
+      found[#found + 1] = { n = tonumber(n), path = CACHE_DIR .. "/" .. f }
     end
   end
-  local found = {}
-  for _, x in pairs(by_n) do found[#found + 1] = x end
   table.sort(found, function(a, b) return a.n < b.n end)
   local paths = {}
   for i, x in ipairs(found) do paths[i] = x.path end
@@ -656,17 +645,18 @@ def _install_mpl():
                     if getattr(_ani, "_save_count", None) is None:
                         _ani._save_count = 40
                     _k = next(_acnt)
-                    # Frames FIRST, time-budgeted: the HTML player supersedes
-                    # the GIF anyway, and heavy interactive scenes (dozens of
-                    # artists, slow draws) can blow the 30s watchdog on the
-                    # full GIF encode alone (probe: the case10 physics fence).
-                    # Stop the dump at the budget, keeping >=2 frames so the
-                    # player still works; the GIF is written only when the
-                    # dump failed, staying the html pass's fallback artifact.
-                    # No tight bbox per frame: a moving plot would change the
-                    # crop and jitter the player. new_saved_frame_seq()
-                    # replays _save_seq after a save() and regenerates frames
-                    # when cache_frame_data=False (both mpl 3.10 probe-verified).
+                    # Budgeted frame dump -> passive GIF assembly. Heavy
+                    # interactive scenes (dozens of artists, slow draws) can
+                    # blow the 30s watchdog on a full PillowWriter encode
+                    # alone (probe: the case10 physics fence), so frames are
+                    # captured under a 15s budget (>=2 frames minimum) and
+                    # the GIF is assembled from them with Pillow -- no second
+                    # render pass. When the dump fails, fall back to the
+                    # classic ani.save() encode below. The GIF is the PASSIVE
+                    # auto-playing representation (no controls); the fully
+                    # interactive window lives in compile.py --serve
+                    # (serve_live.py) only. No tight bbox per frame: a moving
+                    # plot would change the crop.
                     import time as _time
                     # The poster capture above drew frame 0 into _save_seq
                     # (cache_frame_data=True), and new_saved_frame_seq()
@@ -685,9 +675,30 @@ def _install_mpl():
                             if _n >= 2 and _time.monotonic() - _t0 > 15.0:
                                 break
                         if _n >= 2:
-                            with open(f"{_PREFIX}_anim_{_k}.frames", "w",
-                                      encoding="utf-8") as _ff:
-                                _ff.write("fps=%d\ncount=%d\n" % (_fps, _n))
+                            # Assemble the GIF from the dumped frames
+                            # (probe-verified recipe: RGB -> P on save).
+                            from PIL import Image
+                            _gif = f"{_PREFIX}_anim_{_k}.gif"
+                            _imgs = []
+                            for _i in range(_n):
+                                # close() releases the Windows file handle so
+                                # the cleanup os.remove below cannot hit a
+                                # sharing violation (leftover-frame probe).
+                                _src = Image.open(f"{_PREFIX}_anim_{_k}_{_i:03d}.png")
+                                _imgs.append(_src.convert("RGB"))
+                                _src.close()
+                            _imgs[0].save(_gif, save_all=True, append_images=_imgs[1:],
+                                          duration=max(20, int(1000 / _fps)), loop=0)
+                            del _imgs
+                            for _i in range(_n):
+                                try:
+                                    os.remove(f"{_PREFIX}_anim_{_k}_{_i:03d}.png")
+                                except OSError:
+                                    pass
+                            if os.path.getsize(_gif) > 5 * 1024 * 1024:
+                                print("[code-fence-runner] animation GIF is large ("
+                                      + str(os.path.getsize(_gif) // (1024 * 1024))
+                                      + " MB); consider fewer frames", file=sys.stderr)
                         else:
                             _n = 0
                     except Exception as _e2:
@@ -2851,14 +2862,18 @@ local function render(el, spec, res, doc_state)
     end
   end
 
-  -- Matplotlib animations (whiteboard HTML): an interactive play/pause +
-  -- scrub player on the MAIN PAGE -- no player tab, no blob. The run leaves
-  -- a .frames sidecar (player frames) and skips the GIF; the html pass turns
-  -- the figure below into the player (see html-collapsible-boxes.lua). The
-  -- PDF keeps the static poster below (XeLaTeX cannot embed GIFs). A stale
-  -- cache (plain GIF, no sidecar) embeds the GIF as the passive fallback.
+  -- Matplotlib animations (whiteboard HTML): the passive auto-playing GIF
+  -- on the MAIN PAGE -- no controls, no blob, no player tab (the fully
+  -- interactive window is compile.py --serve / serve_live.py). The PDF
+  -- keeps the static poster below (XeLaTeX cannot embed animated GIFs).
+  -- LIVE-SERVE MODE (compile.py --serve, MD2PDF_LIVE=1): the local server
+  -- re-runs the python fences with real matplotlib widgets, so the passive
+  -- frame player is skipped (keeps the HTML small; the server ticker keeps
+  -- animations alive). The static posters above remain as fallback content.
+  local live_mode = os.getenv("MD2PDF_LIVE") == "1"
   local wb_anims = {}
-  if doc_state and doc_state.is_whiteboard_html and a["figures"] ~= "false" then
+  if doc_state and doc_state.is_whiteboard_html and a["figures"] ~= "false"
+      and not live_mode then
     wb_anims = res.anims or {}
   end
   -- With animations, the inline GIF supersedes the static poster (its first
@@ -2920,16 +2935,24 @@ local function render(el, spec, res, doc_state)
 
   for _, gp in ipairs(wb_anims) do
     if file_exists(gp) then
-      -- A .frames sidecar means the run dumped player frames and skipped the
-      -- GIF (time-budgeted export); point includegraphics at the (absent) GIF
-      -- path so the html pass upgrades it to the player before anything tries
-      -- to embed a file. Plain GIF entries (stale cache) embed as before.
-      local embed = gp:match("%.frames$") and (gp:gsub("%.frames$", ".gif")) or gp
       local opts = "keepaspectratio,width=" .. fig_width_latex()
       blocks[#blocks + 1] = pandoc.RawBlock("latex",
-        "\\begin{md2pdffig}\n\\begin{center}\\includegraphics[" .. opts .. "]{" .. embed
+        "\\begin{md2pdffig}\n\\begin{center}\\includegraphics[" .. opts .. "]{" .. gp
         .. "}\\end{center}\n\\end{md2pdffig}")
     end
+  end
+
+  -- LIVE-SERVE MODE: hand python fences to the local server (serve_live.py)
+  -- so the whiteboard page can run them with REAL matplotlib widgets --
+  -- sliders, buttons, radios, textboxes and canvas clicks, the controls a
+  -- static export can only replay. The marker must be a latex RawBlock
+  -- (stage 1's latex writer drops html raw blocks); html-collapsible-boxes
+  -- turns Div.md2pdflive back into the <div class="md2pdf-live"
+  -- data-live-src=...> the server discovers and live.js hydrates. Payload:
+  -- base64 of the fence source (attribute-safe, latex-reader-safe).
+  if spec.id == "python" and res.ok and live_mode and a["figures"] ~= "false" then
+    blocks[#blocks + 1] = pandoc.RawBlock("latex",
+      "\\begin{md2pdflive}\n" .. b64encode(el.text) .. "\n\\end{md2pdflive}")
   end
   return blocks
 end

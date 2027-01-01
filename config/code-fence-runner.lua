@@ -230,7 +230,7 @@ pandoc.system.make_directory(CACHE_DIR, true)
 
 -- Bump only when the Lua-side cache FORMAT changes.  A language template change needs no bump:
 -- the template's own hash is part of the cache key.
-local CACHE_SCHEMA = "rf4"
+local CACHE_SCHEMA = "rf5"   -- rf5: <name>.anims sidecar + is_html in the cache key
 local CACHE_LIMIT = 200
 local CACHE_INDEX = CACHE_DIR .. "/.index"
 
@@ -313,6 +313,34 @@ local function read_meta(p)
     figs[#figs + 1] = line
   end
   return figs
+end
+
+-- animation player files: <name>_anim_<k>.html (python fences, whiteboard builds).
+-- Mirrors find_figures but for the JS players the atexit hook exports.
+local function find_anims(name)
+  local found = {}
+  for _, f in ipairs(pandoc.system.list_directory(CACHE_DIR)) do
+    local n = f:match("^" .. name .. "_anim_(%d+)%.html$")
+    if n then
+      found[#found + 1] = { n = tonumber(n), path = CACHE_DIR .. "/" .. f }
+    end
+  end
+  table.sort(found, function(a, b) return a.n < b.n end)
+  local paths = {}
+  for i, x in ipairs(found) do paths[i] = x.path end
+  return paths
+end
+
+-- anims file: one player path per line. Missing file/entries degrade to "no
+-- anims" (a stale PDF-mode cache entry stays valid for its figures).
+local function read_anims(p)
+  local s = read_file(p)
+  if not s then return {} end
+  local anims = {}
+  for line in s:gmatch("[^\r\n]+") do
+    if file_exists(line) then anims[#anims + 1] = line end
+  end
+  return anims
 end
 
 -- explicit deps="a.csv,b.npy": content hash of those files (part of the cache key)
@@ -416,6 +444,9 @@ _PREFIX = os.path.abspath(@@PREFIX@@)
 _DEPS   = os.path.abspath(@@DEPS@@)
 _WRITES = os.path.abspath(@@WRITES@@)
 _CAPTURE_FIGURES = @@FIGURES@@
+# Whiteboard-HTML build flag (part of the cache hash): PDF-only runs skip the
+# expensive to_jshtml() export and keep just the poster frame.
+_IS_HTML = @@ISHTML@@
 
 # ---- automatic dependency tracking: files READ by the block ----
 _CWD = os.path.normcase(os.path.realpath(os.getcwd()))
@@ -548,11 +579,63 @@ def _install_mpl():
 
     Figure.savefig = _sv
 
+    # ---- animation capture (FuncAnimation / ArtistAnimation) ----
+    # Strong refs here also RESCUE animations the user never assigned to a
+    # variable: mpl keeps only weakrefs, so an unassigned FuncAnimation would
+    # be garbage-collected before _flush() ever sees it.
+    _anims = []
+    _acnt = itertools.count(1)
+    try:
+        from matplotlib.animation import Animation
+        _ani_init = Animation.__init__
+
+        def _ani_init_hook(self, *a, **k):
+            r = _ani_init(self, *a, **k)
+            _anims.append(self)
+            return r
+
+        Animation.__init__ = _ani_init_hook
+    except ImportError:
+        pass                                            # ancient mpl: figures still work
+
     def _flush():                                      # figures nobody saved: capture, then close
         # Import pyplot only at exit -- during find_spec("matplotlib.pyplot") it
         # is still being imported by user code, so importing it here would
         # recurse and hit a partially initialized matplotlib module.
         import matplotlib.pyplot as plt
+        # Animations FIRST: poster frame for the PDF, JS player for the
+        # whiteboard-HTML build (_IS_HTML; PDF-only runs skip to_jshtml).
+        for _ani in _anims:
+            if not _CAPTURE_FIGURES:
+                continue
+            # mpl's Animation stores the figure as _fig (NOT .fig -- probe-verified 3.10)
+            _fig = getattr(_ani, "_fig", None)
+            if _fig is None:
+                continue
+            try:
+                # Draw frame 0 so the poster shows the wave, not an empty box
+                # (Agg never draws until asked). Private API -- guarded.
+                _ani._init_draw()
+                _ani._draw_frame(0)
+            except Exception:
+                pass
+            if not getattr(_fig, "_md2pdf_saved", False) and _has_content(_fig):
+                try:
+                    _orig(_fig, f"{_PREFIX}_{next(_cnt)}.png", bbox_inches="tight")
+                    _fig._md2pdf_saved = True           # figure loop below: no double capture
+                except Exception as _e:
+                    print("[code-fence-runner] could not capture animation poster:", _e, file=sys.stderr)
+            if _IS_HTML:
+                try:
+                    _html = _ani.to_jshtml(embed_frames=True)
+                    if len(_html) > 5 * 1024 * 1024:
+                        print("[code-fence-runner] animation player HTML is large ("
+                              + str(len(_html) // (1024 * 1024))
+                              + " MB); consider fewer frames", file=sys.stderr)
+                    with open(f"{_PREFIX}_anim_{next(_acnt)}.html", "w", encoding="utf-8") as _fh:
+                        _fh.write(_html)
+                except Exception as _e:
+                    print("[code-fence-runner] could not build animation player:", _e, file=sys.stderr)
         for _num in list(plt.get_fignums()):
             _fig = plt.figure(_num)
             if _CAPTURE_FIGURES and not getattr(_fig, "_md2pdf_saved", False) and _has_content(_fig):
@@ -562,9 +645,11 @@ def _install_mpl():
     atexit.register(_flush)
 
 class _MplImportHook:
-    """Install Agg + savefig capture just before user code imports pyplot."""
+    """Install Agg + savefig/animation capture just before user code imports
+    pyplot OR animation (animation-only code must get the patches too)."""
     def find_spec(self, fullname, path=None, target=None):
-        if fullname == "matplotlib.pyplot" or fullname.startswith("matplotlib.pyplot."):
+        if fullname == "matplotlib.pyplot" or fullname.startswith("matplotlib.pyplot.") \
+                or fullname == "matplotlib.animation" or fullname.startswith("matplotlib.animation."):
             sys.meta_path.remove(self)                  # avoid recursion, install once
             _install_mpl()
         return None                                     # let normal import machinery proceed
@@ -790,6 +875,92 @@ register{
   fp_source = "mermaid_template_v1",
   is_diagram = true,
   command = mermaid_command,
+}
+
+-- ---- svg (raw SVG code -> figure; attributes exactly like the mermaid fence) --
+-- The fence body IS the SVG source: no scaffolding, no external diagram engine.
+-- A small python helper (svglib + reportlab -- pure pip, identical behaviour on
+-- all four OSes) turns it into the same <prefix>_1.pdf figure mermaid produces,
+-- so caching, \includegraphics embedding (width/caption/...) and the whiteboard
+-- HTML path behave identically to mermaid. Missing python/svglib degrades to a
+-- code listing via precheck -- never a broken build.
+-- (cairosvg was rejected for this: its cairocffi binding needs a SYSTEM
+-- libcairo-2.dll on Windows, which no pip package bundles -- probe-verified.)
+local function svg_template(code)
+  return code
+end
+
+-- The helper is written into CACHE_DIR (created at filter load, line ~229) on
+-- first use -- same pattern as the timeout watchdog below.
+local SVG_HELPER = CACHE_DIR .. "/md2pdf_svg2pdf.py"
+local SVG2PDF_SRC = [[
+# md2pdf svg fence converter: <in.svg> <out.pdf> -- written by code-fence-runner.lua.
+import sys
+from svglib.svglib import svg2rlg
+from reportlab.graphics import renderPDF
+
+drawing = svg2rlg(sys.argv[1])
+if drawing is None:
+    sys.exit("svglib could not parse the SVG input")
+renderPDF.drawToFile(drawing, sys.argv[2])
+]]
+
+local function svg_command(exe, script, out, err, prefix, text)
+  local fig = prefix .. "_1.pdf"
+  return quote_executable(exe) .. ' ' .. q_path(SVG_HELPER) .. ' ' .. q_path(script) .. ' ' .. q_path(fig) ..
+         ' < ' .. NULL_DEV .. ' > ' .. q_path(out) .. ' 2> ' .. q_path(err)
+end
+
+-- The svg fence runs its converter under the same interpreter as the python
+-- fence (PYTHON env override, same default). Keep in sync with exe_default.
+local function svg_python()
+  local e = os.getenv("PYTHON")
+  if not e or e == "" then e = IS_WIN and "py" or "python3" end
+  return e
+end
+
+-- Shell-free PATH probe for the precheck (the command shell resolves PATHEXT
+-- itself; the probe must not depend on that).
+local function exe_resolvable(name)
+  if name:find("[/\\]") then return file_exists(name) end
+  local sep = IS_WIN and ";" or ":"
+  local candidates = { name }
+  if IS_WIN then
+    for _, e in ipairs({ ".exe", ".cmd", ".bat", ".com" }) do
+      candidates[#candidates + 1] = name .. e
+    end
+  end
+  for dir in (os.getenv("PATH") or ""):gmatch("[^" .. sep .. "]+") do
+    for _, c in ipairs(candidates) do
+      if file_exists(dir .. "/" .. c) then return true end
+    end
+  end
+  return false
+end
+
+register{
+  id = "svg", label = "SVG", names = { "svg" },
+  exe_env = "PYTHON", exe_default = IS_WIN and "py" or "python3", ext = "svg",
+  template = svg_template,
+  fp_source = "svg_template_v1",
+  is_diagram = true,
+  command = svg_command,
+  precheck = function()
+    local e = svg_python()
+    if not exe_resolvable(e) then
+      warn("Python (" .. e .. ") not found -- rendering svg block as source. "
+           .. "Install svglib+reportlab: pip install svglib reportlab")
+      return false
+    end
+    -- Converter self-test under that interpreter; (re)write the helper.
+    local ok = pcall(pandoc.pipe, e, { "-c", "import svglib" }, "")
+    if not ok or not pcall(write_file, SVG_HELPER, SVG2PDF_SRC) then
+      warn("svglib not importable under " .. e .. " -- rendering svg block as source. "
+           .. "Install with: pip install svglib reportlab")
+      return false
+    end
+    return true
+  end,
 }
 
 -- ---- latex / tex (rendered, not executed) --------------------------------------
@@ -2181,7 +2352,9 @@ end
 
 register{ id = "latex_unv", names = { "latex_unv", "tex_unv" }, render = render_latex_unv }
 register{ id = "latex", names = { "latex", "tex" }, render = render_latex }
-register{ id = "htmlsvg", names = { "htmlsvg", "svg" }, render = render_htmlsvg }
+-- NOTE: the "svg" fence name now belongs to the raw-SVG-code fence above
+-- (python + svglib -> figure); htmlsvg keeps its own name for LaTeX->whiteboard-SVG.
+register{ id = "htmlsvg", names = { "htmlsvg" }, render = render_htmlsvg }
 register{ id = "html", names = { "html", "htm" }, render = render_html }
 
 -- ------------------------------- 3. runner ----------------------------------
@@ -2241,7 +2414,9 @@ local function runtime_fingerprint(spec, exe)
       return first_line
     end
     return "default"
-  elseif spec.id == "mermaid" then
+  elseif spec.id == "mermaid" or spec.id == "svg" then
+    -- External renderers (mmdc / the python+svglib converter): version-probe
+    -- the tool so an upgrade invalidates cached figures automatically.
     local command = exe:match('^"(.*)"$') or exe
     local ok, result = pcall(pandoc.pipe, command, { "--version" }, "")
     if ok and result and result ~= "" then
@@ -2398,8 +2573,8 @@ local function echo_stderr(err)
   end
 end
 
--- one fresh execution; returns { ok, out, err, figs }
-local function run_fresh(el, spec, exe, name)
+-- one fresh execution; returns { ok, out, err, figs, anims }
+local function run_fresh(el, spec, exe, name, is_html)
   local prefix = CACHE_DIR .. "/" .. name
   -- [OS-IND CI-FIX 1 / report 4.16] purge BEFORE spec.script_file: for java
   -- fences script_file CREATES <prefix>_java, and purge(name) deletes every
@@ -2422,7 +2597,8 @@ local function run_fresh(el, spec, exe, name)
     script_content = fill(spec.template, {
       CODE = spec.quote(codef), PREFIX = spec.quote(prefix), DEPS = spec.quote(rawdeps),
       WRITES = spec.quote(rawwrites),
-      FIGURES = el.attributes["figures"] == "false" and "False" or "True" })
+      FIGURES = el.attributes["figures"] == "false" and "False" or "True",
+      ISHTML = is_html and "True" or "False" })
   end
   write_file(scriptf, script_content)
 
@@ -2462,10 +2638,11 @@ local function run_fresh(el, spec, exe, name)
       err = msg
     end
     purge(name)                                    -- never cache a failed run
-    return { ok = false, timed_out = timed_out, timeout = timeout_sec, out = out, err = err, figs = {} }
+    return { ok = false, timed_out = timed_out, timeout = timeout_sec, out = out, err = err, figs = {}, anims = {} }
   end
 
   local figs = find_figures(name)
+  local anims = find_anims(name)
   if spec.auto_deps then save_auto_deps(rawdeps, prefix .. ".deps")
   else write_file(prefix .. ".deps", "") end
   local writes = read_file(rawwrites)
@@ -2473,19 +2650,28 @@ local function run_fresh(el, spec, exe, name)
   os.remove(rawwrites)
   write_file(prefix .. ".out", out)
   write_file(prefix .. ".meta", table.concat(figs, "\n") .. (#figs > 0 and "\n" or ""))
-  return { ok = true, out = out, err = err, figs = figs }
+  write_file(prefix .. ".anims", table.concat(anims, "\n") .. (#anims > 0 and "\n" or ""))
+  return { ok = true, out = out, err = err, figs = figs, anims = anims }
 end
 
-local function run_exec(el, spec)
+local function run_exec(el, spec, is_html)
+  -- Graceful degradation before anything else: e.g. an svg fence on a host
+  -- without python+svglib renders as a code listing (nil ->
+  -- process_code_block's source fallback) instead of an error box or a broken
+  -- build.
+  if spec.precheck and not spec.precheck() then return nil end
   local a = el.attributes
   local exe = executable(spec)
   local fingerprint = runtime_fingerprint(spec, exe)
   local working_dir = os.getenv("MD2PDF_WORKING_DIR") or ""
   if IS_WIN then working_dir = slash(working_dir):lower() end
   -- Relative paths and side-effect outputs are scoped to the first input's directory.
+  -- is_html is part of the key: a PDF-mode cache entry (poster only, no players)
+  -- must never satisfy a whiteboard-HTML build, and vice versa.
   local hash = pandoc.sha1(table.concat({
     CACHE_SCHEMA, spec.id, exe, spec.fp, el.text, a["img"] or "",
-    a["figures"] or "", fingerprint or "", deps_key(a["deps"]), working_dir }, "\0"))
+    a["figures"] or "", fingerprint or "", deps_key(a["deps"]), working_dir,
+    is_html and "1" or "0" }, "\0"))
   local name = "fence_" .. hash
   local prefix = CACHE_DIR .. "/" .. name
   touch_cache(name)
@@ -2497,7 +2683,8 @@ local function run_exec(el, spec)
     local figs = read_meta(prefix .. ".meta")
     if figs then
       warn("cache hit (" .. hash:sub(1, 8) .. ") -- skipped execution")
-      return { ok = true, out = read_file(prefix .. ".out") or "", err = "", figs = figs }
+      return { ok = true, out = read_file(prefix .. ".out") or "", err = "", figs = figs,
+               anims = read_anims(prefix .. ".anims") }
     end
   end
   local confirm_env = os.getenv("MD2PDF_CONFIRM_" .. spec.id:upper())
@@ -2516,11 +2703,11 @@ local function run_exec(el, spec)
       return nil
     end
   end
-  return run_fresh(el, spec, exe, name)
+  return run_fresh(el, spec, exe, name, is_html)
 end
 
 -- ------------------------------- 4. renderer --------------------------------
-local function render(el, spec, res)
+local function render(el, spec, res, doc_state)
   local a, blocks = el.attributes, {}
 
   local show_code = a["show"] == "true" or (not spec.is_diagram and a["show"] ~= "false")
@@ -2590,6 +2777,22 @@ local function render(el, spec, res)
       warn("expected image not found: " .. p)
     end
   end
+
+  -- Matplotlib animation players: WHITEBOARD HTML only (the PDF keeps the
+  -- poster figure emitted above). Same 5-field wbhtmlembed payload as the
+  -- html fence, so html-collapsible-boxes.lua renders the play/pause tab
+  -- verbatim -- zero changes needed outside this file.
+  for _, ap in ipairs(res.anims or {}) do
+    if doc_state and doc_state.is_whiteboard_html then
+      local title = a["caption"] or a["title"] or "Matplotlib animation"
+      local payload_line = table.concat({
+        b64encode(title), b64encode(""), b64encode(""), "0",
+        b64encode(read_file(ap) or "")
+      }, "|")
+      blocks[#blocks + 1] = pandoc.RawBlock("latex",
+        "\n\\begin{wbhtmlembed}\n" .. payload_line .. "\n\\end{wbhtmlembed}\n")
+    end
+  end
   return blocks
 end
 
@@ -2619,9 +2822,9 @@ local function process_code_block(el, preamble, doc_state)
     end
   end
   if spec.render then return spec.render(el, class, preamble, doc_state) end
-  local result = run_exec(el, spec)
+  local result = run_exec(el, spec, doc_state and doc_state.is_whiteboard_html or false)
   if not result then return pandoc.CodeBlock(el.text, pandoc.Attr("", { spec.id })) end
-  return render(el, spec, result)
+  return render(el, spec, result, doc_state)
 end
 
 local function add_latex_preamble(doc, preamble)

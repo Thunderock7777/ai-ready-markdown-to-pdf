@@ -58,6 +58,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       dvisvgm \
     && rm -rf /var/lib/apt/lists/*
 
+# ---- 1c. svglib + reportlab: the svg fence's SVG->PDF converter -------------
+# Pure Python (no system libraries -- exactly why it was chosen over cairosvg,
+# whose cairocffi binding needs a system libcairo that no Windows wheel ships).
+# The image python is PEP 668 externally-managed -> --break-system-packages
+# inside the build. test_case10.md exercises the converter in the matrix.
+RUN python3 -m pip install --no-cache-dir --break-system-packages svglib reportlab
+
 # ---- 1b. Node.js 22 LTS via NodeSource --------------------------------------
 # bookworm ships node 18, but current mermaid-cli's tree (puppeteer-core 25,
 # @puppeteer/browsers 3.x, marked 16, yargs 18) requires node >=20/22.12 --

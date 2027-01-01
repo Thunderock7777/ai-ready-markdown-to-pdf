@@ -19,9 +19,11 @@ docker/Dockerfile.{debian,alpine}, so local output matches CI):
   2. TinyTeX (full prebuilt bundle from rstudio/tinytex-releases, discovered
      via the GitHub API so no version is hardcoded) if xelatex is absent,
      plus the explicit union of CI's tlmgr package lists and fmtutil-sys --all.
-  3. Python modules numpy, matplotlib, scipy (used by python fences), plus a
-     one-time matplotlib font-cache warm-up (avoids the 30s fence watchdog
-     dying on a cold first import -- the local checkS failure we observed).
+  3. Python modules numpy, matplotlib, scipy, svglib (python fences + the
+     svg fence's SVG->PDF conversion -- pure pip, no system libraries on any
+     OS), plus a one-time matplotlib font-cache warm-up (avoids the 30s fence
+     watchdog dying on a cold first import -- the local checkS failure we
+     observed).
   4. Node.js presence check, global @mermaid-js/mermaid-cli (mmdc), and
      `npm install` in config/markmap (Tree View + TOC deps; gitignored).
   5. macOS CoreText fonts: FandolSong OTF + Noto Sans TTF into ~/Library/Fonts
@@ -417,9 +419,9 @@ def ensure_python():
     log(f"Python OK: {ver} ({py})")
 
     # Check the three modules CI installs; importlib avoids shell quoting.
-    probe = "import importlib.util; print(' '.join(m for m in ('numpy','matplotlib','scipy') if importlib.util.find_spec(m) is None))"
+    probe = "import importlib.util; print(' '.join(m for m in ('numpy','matplotlib','scipy','svglib') if importlib.util.find_spec(m) is None))"
     r = run(base + ["-c", probe], capture=True, read_only=True)
-    missing = (r.stdout or "").strip().split() if (r and r.returncode == 0) else ["numpy", "matplotlib", "scipy"]
+    missing = (r.stdout or "").strip().split() if (r and r.returncode == 0) else ["numpy", "matplotlib", "scipy", "svglib"]
     active = base
     if missing:
         if platform.system() == "Windows":
@@ -572,9 +574,9 @@ def check_all():
     mods = []
     if py:
         base = [py, "-3"] if Path(py).name.lower() == "py.exe" else [py]
-        r = run(base + ["-c", "import numpy, matplotlib, scipy; print('ok')"], capture=True, read_only=True)
+        r = run(base + ["-c", "import numpy, matplotlib, scipy, svglib; print('ok')"], capture=True, read_only=True)
         mods = bool(r and r.returncode == 0)
-    print(f"  [{'OK' if mods else 'MISSING'}] Python modules   numpy/matplotlib/scipy {py or ''}")
+    print(f"  [{'OK' if mods else 'MISSING'}] Python modules   numpy/matplotlib/scipy/svglib {py or ''}")
     ok &= mods
 
     node, npm, mmdc = which("node"), which("npm"), which("mmdc")

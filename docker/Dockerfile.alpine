@@ -51,6 +51,11 @@ RUN apk add --no-cache \
        > /usr/local/bin/mmdc \
     && chmod 0755 /usr/local/bin/mmdc
 
+# svglib + reportlab: the svg fence's SVG->PDF converter (pure Python; the
+# image python is PEP 668 externally-managed -> --break-system-packages in
+# builds). test_case10.md exercises the converter in the matrix.
+RUN python3 -m pip install --no-cache-dir --break-system-packages svglib reportlab
+
 # ---- 3b. markmap Tree View deps (whiteboard_html Graph View + TOC) ----------
 # Same rationale as Dockerfile.debian step 3b: build-graph.js hard-requires
 # config/markmap/node_modules/markmap-lib and compile.py gates the Tree View on

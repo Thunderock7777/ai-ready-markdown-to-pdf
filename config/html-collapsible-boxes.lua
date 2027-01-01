@@ -412,6 +412,44 @@ function Pandoc(doc)
         .. '<div class="md2pdf-live-status">live figure: starting...</div></div>', src))
     end
     if d.classes:includes("md2pdffig") then
+      -- PDF diagrams (mermaid-cli compiles flowcharts to PDF): pandoc emits
+      -- <embed style="width:100%"> with NO height/aspect-ratio, so browsers
+      -- squash the page to the embed's default height (user-reported
+      -- "dimension issue"). Read the PDF's MediaBox and wrap it in a CSS
+      -- padding-bottom aspect-ratio box; inline the PDF as a data: URI so the
+      -- HTML stays self-contained. Missing/unparseable PDF falls through to
+      -- the normal Image width rule below.
+      local pdf_img
+      d:walk({ Image = function(img)
+        if not pdf_img and img.src:lower():match("%.pdf$") then pdf_img = img end
+      end })
+      if pdf_img then
+        local bytes = read_text_file(pdf_img.src)
+        local mb = bytes and bytes:match("/MediaBox%s*%[(.-)%]")
+        local x0, y0, x1, y1
+        if mb then
+          x0, y0, x1, y1 = mb:match("([%-%d%.]+)%s+([%-%d%.]+)%s+([%-%d%.]+)%s+([%-%d%.]+)")
+        end
+        local a, b, c, d = tonumber(x0), tonumber(y0), tonumber(x1), tonumber(y1)
+        local pw, ph = (a and c) and (c - a), (b and d) and (d - b)
+        if bytes and pw and ph and pw > 0 and ph > 0 then
+          local w = pdf_img.attr.attributes["width"]
+          local css_w
+          if not w or w == "\\linewidth" then
+            css_w = "100%"
+          elseif w:match("^(%d+)%%$") then
+            css_w = w
+          else
+            css_w = w:gsub("\\%%", "%%")
+          end
+          return pandoc.Div({ pandoc.RawBlock("html", string.format(
+            '<div style="position:relative;width:%s;padding-bottom:%.3f%%;height:0;margin:1em 0">'
+            .. '<embed role="img" type="application/pdf" '
+            .. 'src="data:application/pdf;base64,%s" '
+            .. 'style="position:absolute;top:0;left:0;width:100%%;height:100%%;border:0"></embed></div>',
+            css_w, ph / pw * 100, b64encode(bytes))) })
+        end
+      end
       return d:walk({ Image = function(img)
         local attr = img.attr
         local w = attr.attributes["width"]

@@ -215,6 +215,7 @@ LIVE_JS = r"""(function () {
       var downPt = null;
       var lastDragSend = 0;
       var overlay = null;
+      var flashTimer = null;
       var hoverEl = null;
       var lastHoverKey = '';
 
@@ -257,6 +258,9 @@ LIVE_JS = r"""(function () {
         overlay.appendChild(lab);
         wrap.appendChild(overlay);
       }
+      // blue highlight on widget press (buttons AND radio/check rows):
+      // fades after 350ms so even a quick click is visible (user-reported
+      // "the buttons have no blue highlight").
       function showButtonFlash(box) {
         hideOverlay();
         var s = imgScale();
@@ -264,9 +268,11 @@ LIVE_JS = r"""(function () {
         overlay.style.cssText = 'position:absolute;pointer-events:none;'
           + 'left:' + (box[0] * s) + 'px;top:' + (box[1] * s) + 'px;'
           + 'width:' + ((box[2] - box[0]) * s) + 'px;height:' + ((box[3] - box[1]) * s) + 'px;'
-          + 'background:rgba(37,99,235,0.25);border:1px solid rgba(37,99,235,0.6);'
+          + 'background:rgba(37,99,235,0.28);border:2px solid rgba(37,99,235,0.85);'
           + 'border-radius:4px;';
         wrap.appendChild(overlay);
+        if (flashTimer) clearTimeout(flashTimer);
+        flashTimer = setTimeout(hideOverlay, 350);
       }
       // dashed outline on the widget under the cursor BEFORE the click
       function showHover(w, sub) {
@@ -308,7 +314,10 @@ LIVE_JS = r"""(function () {
           showSliderOverlay(widgets[h.id], p.x);
           sendDrag(h.id, p, true);
         } else if (h) {
-          if (h.kind === 'button') showButtonFlash(widgets[h.id].box);
+          // flash the exact button / radio option / check row pressed
+          var fbox = (h.sub != null && widgets[h.id].boxes && widgets[h.id].boxes[h.sub])
+                  || widgets[h.id].box;
+          if (fbox) showButtonFlash(fbox);
           post(n, { kind: 'hit', x: p.x, y: p.y }, applyResp);
         } else if (p) {
           var r = canvas.getBoundingClientRect();
@@ -337,7 +346,8 @@ LIVE_JS = r"""(function () {
           schedulePng(knownRev);   // exactly one render on release
           return;
         }
-        hideOverlay();
+        // do NOT clear a widget flash here: let it fade for 350ms so a quick
+        // click shows the blue highlight
         if (pendingCanvas && downPt && p) {
           var dx = p.x - downPt.x, dy = p.y - downPt.y;
           if (dx * dx + dy * dy < 36) {    // <6px image: a tap, not a drag
@@ -658,12 +668,17 @@ class LiveSlot:
                                        round(bb.x1) + 4, round(ch - bb.y0) + 4]
                     elif kind in ("radio", "check"):
                         # one row band per option inside the widget axes:
-                        # unambiguous and generous, like the GUI's hit areas
+                        # unambiguous and generous, like the GUI's hit areas.
+                        # NOTE: the PathCollection offsets are AXES-FRACTION
+                        # coords (transAxes), NOT data coords -- transforming
+                        # them with transData produced boxes far outside the
+                        # figure (probe: y -638..306 for a 720px figure), so
+                        # visible rows never matched clicks (user-reported).
                         ab = w.ax.get_window_extent(ren)
                         coll = w._buttons if kind == "radio" else w._checks
                         offs = coll.get_offsets()
                         try:
-                            pts = w.ax.transData.transform(offs)
+                            pts = w.ax.transAxes.transform(offs)
                         except Exception:
                             pts = offs
                         boxes = []

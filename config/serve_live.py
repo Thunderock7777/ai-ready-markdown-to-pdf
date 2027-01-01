@@ -57,7 +57,7 @@ LIVE_JS = r"""(function () {
     '.md2pdf-live{border:1px solid #d0d7de;border-radius:8px;padding:10px;margin:1em 0;background:#fff}',
     '.md2pdf-live-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px auto;max-width:760px;font:inherit}',
     '.md2pdf-live-row label{min-width:9em;font-weight:600}',
-    '.md2pdf-live-fig{cursor:crosshair}',
+    '.md2pdf-live-fig{cursor:crosshair;touch-action:none}',
     '.md2pdf-live-status{font-size:0.85em;color:#57606a;text-align:center;margin-top:4px}'
   ].join('\n');
   var st = document.createElement('style');
@@ -76,27 +76,29 @@ LIVE_JS = r"""(function () {
 
   // No HTML control deck: the matplotlib widgets ARE part of the rendered
   // figure (the controller deck inside it -- exactly like the Python window),
-  // so interaction happens in image space. The server sends per-widget hit
-  // boxes (image pixels) in the meta; clicks/drags route to the real widget
-  // objects and the figure re-renders, so every state you see is
-  // matplotlib's own drawing.
+  // so interaction happens in image space; the figure re-renders after every
+  // event, so every state you see is matplotlib's own drawing.
   //
-  // Feedback model (user feedback: "interacting with the button and the drag
-  // bar is so hard"): a full server round-trip per mouse event lags too much,
-  // so --
-  //   * pointer capture keeps the drag alive outside the image (no more
-  //     mouseleave drops),
-  //   * a LOCAL overlay gives instant feedback while dragging (track bar +
-  //     the value the same formula the server uses will produce) and a flash
-  //     on buttons,
-  //   * drag events are throttled (~25/s) and image refreshes are coalesced
-  //     (last revision wins, >=80ms apart),
-  //   * canvas clicks only fire for <6px taps (not drags).
+  // Rendering model (user feedback: "i cant click anything or click and hold
+  // anything"): figures are drawn into a <canvas>, NOT an <img> whose src is
+  // reassigned. The animation ticker refreshes ~10-40x/s; reassigning
+  // img.src that often resets naturalWidth to 0 mid-load and aborts the load,
+  // so pointer coordinate math kept returning null and clicks/drags died.
+  // Canvas keeps a stable element + stable geometry, double-buffers each
+  // frame (drawImage), and never races a reload.
+  //
+  // Feedback model (user: "interacting ... is so hard"): pointer capture
+  // keeps drags alive outside the figure; a local overlay shows the track bar
+  // + the value the server formula will produce while the figure catches up;
+  // buttons flash on press; a dashed outline marks whatever widget is under
+  // the cursor BEFORE you click; drag events are throttled (~25/s) and image
+  // refreshes coalesced (last rev wins, >=80ms apart); canvas clicks need a
+  // <6px tap so drag releases never misfire them.
   function buildPanel(el, slot, n) {
     el.hidden = false;
     el.innerHTML = '';
     var widgets = slot.widgets || [];
-    var figs = [];
+    var figs = [];            // {canvas, draw(rev)}
     var lastRev = -1;
     var pendingRev = -1;
     var pngPending = false;
@@ -122,9 +124,7 @@ LIVE_JS = r"""(function () {
         if (pendingRev > lastRev) {
           lastRev = pendingRev;
           var rv = lastRev;
-          figs.forEach(function (im, k) {
-            im.src = '/live/' + n + '/fig.png?f=' + k + '&r=' + rv;
-          });
+          figs.forEach(function (f) { f.draw(rv); });
         }
       }, 80);
     }
@@ -156,7 +156,7 @@ LIVE_JS = r"""(function () {
       return null;
     }
 
-    // the client-side twin of the server's _set_slider_from_x formula, so the
+    // client-side twin of the server's _set_slider_from_x formula: the
     // overlay can show the value while the figure is still catching up
     function sliderValue(w, x_img) {
       var mp = w.map || {};
@@ -175,39 +175,65 @@ LIVE_JS = r"""(function () {
     (slot.figures || []).forEach(function (f, fi) {
       var wrap = document.createElement('div');
       wrap.style.cssText = 'position:relative;width:100%;margin:0.4em 0';
-      var img = document.createElement('img');
-      img.className = 'md2pdf-live-fig';
-      img.alt = 'live matplotlib figure ' + (fi + 1)
-              + ': its sliders/buttons are part of the image -- click or drag them';
-      img.draggable = false;
-      img.style.cssText = 'width:100%;max-width:100%;height:auto;display:block;'
-                        + 'cursor:crosshair;user-select:none;-webkit-user-drag:none';
-      img.src = '/live/' + n + '/fig.png?f=' + fi + '&r=0';
-      wrap.appendChild(img);
+      var canvas = document.createElement('canvas');
+      canvas.width = f.w || 640;
+      canvas.height = f.h || 380;
+      canvas.className = 'md2pdf-live-fig';
+      canvas.draggable = false;
+      canvas.style.cssText = 'width:100%;max-width:100%;height:auto;display:block;'
+                           + 'cursor:crosshair;user-select:none;touch-action:none';
+      var ctx = canvas.getContext('2d');
+      var drawnRev = -1;
+      function draw(rev) {
+        if (rev === drawnRev) return;
+        var l = new Image();
+        l.onload = function () {
+          drawnRev = rev;
+          if (l.width !== canvas.width || l.height !== canvas.height) {
+            canvas.width = l.width;
+            canvas.height = l.height;
+          }
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(l, 0, 0);
+        };
+        l.onerror = function () {                     // transient: retry once/s
+          setTimeout(function () { if (drawnRev !== rev) draw(rev); }, 1000);
+        };
+        l.src = '/live/' + n + '/fig.png?f=' + fi + '&r=' + rev;
+      }
+      wrap.appendChild(canvas);
       el.appendChild(wrap);
-      figs.push(img);
+      figs.push({ canvas: canvas, draw: draw });
+      draw(0);
 
       var dragId = null;
       var pendingCanvas = null;
       var downPt = null;
       var lastDragSend = 0;
       var overlay = null;
+      var hoverEl = null;
+      var lastHoverKey = '';
 
       function pt(ev) {
-        var r = img.getBoundingClientRect();
-        if (r.width === 0 || r.height === 0 || !img.naturalWidth) return null;
+        var r = canvas.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0 || !canvas.width || !canvas.height) return null;
         return {
-          x: (ev.clientX - r.left) * (img.naturalWidth / r.width),
-          y: (ev.clientY - r.top) * (img.naturalHeight / r.height)
+          x: (ev.clientX - r.left) * (canvas.width / r.width),
+          y: (ev.clientY - r.top) * (canvas.height / r.height)
         };
       }
       function imgScale() {
-        var r = img.getBoundingClientRect();
-        return r.width / (img.naturalWidth || r.width);
+        var r = canvas.getBoundingClientRect();
+        return r.width / (canvas.width || r.width);
       }
       function hideOverlay() {
         if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
         overlay = null;
+      }
+      function hideHover() {
+        if (hoverEl && hoverEl.parentNode) hoverEl.parentNode.removeChild(hoverEl);
+        hoverEl = null;
+        lastHoverKey = '';
       }
       function showSliderOverlay(w, x_img) {
         hideOverlay();
@@ -238,6 +264,23 @@ LIVE_JS = r"""(function () {
           + 'border-radius:4px;';
         wrap.appendChild(overlay);
       }
+      // dashed outline on the widget under the cursor BEFORE the click
+      function showHover(w, sub) {
+        var box = (sub != null && w.boxes && w.boxes[sub]) || w.box;
+        if (!box) return;
+        var key = w.id + ':' + (sub == null ? '' : sub);
+        if (key === lastHoverKey && hoverEl) return;
+        if (hoverEl && hoverEl.parentNode) hoverEl.parentNode.removeChild(hoverEl);
+        hoverEl = null;
+        lastHoverKey = key;
+        var s = imgScale();
+        hoverEl = document.createElement('div');
+        hoverEl.style.cssText = 'position:absolute;pointer-events:none;border-radius:3px;'
+          + 'border:1px dashed rgba(37,99,235,0.55);background:rgba(37,99,235,0.07);'
+          + 'left:' + (box[0] * s) + 'px;top:' + (box[1] * s) + 'px;'
+          + 'width:' + ((box[2] - box[0]) * s) + 'px;height:' + ((box[3] - box[1]) * s) + 'px;';
+        wrap.appendChild(hoverEl);
+      }
 
       function sendDrag(id, p, force) {
         var now = Date.now();
@@ -246,9 +289,10 @@ LIVE_JS = r"""(function () {
         post(n, { kind: 'slider_drag', id: id, x: p.x, y: p.y }, applyResp);
       }
 
-      img.addEventListener('pointerdown', function (ev) {
+      canvas.addEventListener('pointerdown', function (ev) {
         ev.preventDefault();
-        try { img.setPointerCapture(ev.pointerId); } catch (e) {}
+        try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+        hideHover();
         var p = pt(ev);
         downPt = p;
         var h = hitTest(p);
@@ -260,22 +304,24 @@ LIVE_JS = r"""(function () {
           if (h.kind === 'button') showButtonFlash(widgets[h.id].box);
           post(n, { kind: 'hit', x: p.x, y: p.y }, applyResp);
         } else if (p) {
-          var r = img.getBoundingClientRect();
+          var r = canvas.getBoundingClientRect();
           pendingCanvas = { fig: fi,
                             fx: (ev.clientX - r.left) / r.width,
                             fy: (ev.clientY - r.top) / r.height };
         }
       });
-      img.addEventListener('pointermove', function (ev) {
+      canvas.addEventListener('pointermove', function (ev) {
         var p = pt(ev);
         if (dragId !== null && p) {
           showSliderOverlay(widgets[dragId], p.x);
           sendDrag(dragId, p, false);
           return;
         }
-        img.style.cursor = hitTest(p) ? 'pointer' : 'crosshair';
+        var h = hitTest(p);
+        canvas.style.cursor = h ? 'pointer' : 'crosshair';
+        if (h) showHover(widgets[h.id], h.sub); else hideHover();
       });
-      img.addEventListener('pointerup', function (ev) {
+      canvas.addEventListener('pointerup', function (ev) {
         var p = pt(ev);
         if (dragId !== null) {
           dragId = null;
@@ -292,8 +338,9 @@ LIVE_JS = r"""(function () {
         }
         pendingCanvas = null;
       });
-      img.addEventListener('pointercancel', function () {
-        dragId = null; pendingCanvas = null; hideOverlay();
+      canvas.addEventListener('pointerleave', hideHover);
+      canvas.addEventListener('pointercancel', function () {
+        dragId = null; pendingCanvas = null; hideOverlay(); hideHover();
       });
     });
 
@@ -322,13 +369,34 @@ LIVE_JS = r"""(function () {
     setInterval(pollNow, 300);
   }
 
-  fetch('/live/meta').then(function (r) { return r.json(); }).then(function (meta) {
-    var slots = meta.slots || [];
-    var els = document.querySelectorAll('.md2pdf-live');
-    for (var i = 0; i < els.length && i < slots.length; i++) {
-      buildPanel(els[i], slots[i], i);
-    }
-  }).catch(function () {});
+  // Hydration gate (user feedback after a server restart: "i cant click
+  // anything"): slots run their fence code at server start (up to ~20s);
+  // building a panel from a "starting" meta captures zero figures and leaves
+  // nothing to click, and the old code never rebuilt. Retry /live/meta until
+  // every panel's slot is ready (or failed), then build exactly once.
+  var hydrateRetry = 0;
+  function hydrate() {
+    fetch('/live/meta').then(function (r) { return r.json(); }).then(function (meta) {
+      var slots = meta.slots || [];
+      var els = document.querySelectorAll('.md2pdf-live');
+      var pending = 0;
+      for (var i = 0; i < els.length && i < slots.length; i++) {
+        var s = slots[i];
+        var ready = (s.figures || []).length > 0
+                 || (s.status || '').indexOf('failed') !== -1;
+        if (ready && !els[i].__md2pdfBuilt) {
+          els[i].__md2pdfBuilt = true;
+          buildPanel(els[i], s, i);
+        } else if (!ready) {
+          pending++;
+        }
+      }
+      if (pending > 0 && hydrateRetry++ < 120) setTimeout(hydrate, 1000);
+    }).catch(function () {
+      if (hydrateRetry++ < 120) setTimeout(hydrate, 2000);
+    });
+  }
+  hydrate();
 })();"""
 
 # ---------------------------------------------------------------------------

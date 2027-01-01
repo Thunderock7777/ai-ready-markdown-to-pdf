@@ -2878,8 +2878,14 @@ local function render(el, spec, res, doc_state)
   end
   -- With animations, the inline GIF supersedes the static poster (its first
   -- frame is the same picture); figures=false suppresses both.
-  local figs = (#wb_anims > 0 or a["figures"] == "false") and {} or res.figs
-  if #figs == 0 and a["figures"] ~= "false" and a["img"] and a["img"] ~= "" and #wb_anims == 0 then
+  -- LIVE-SERVE MODE: python fences render as a live figure in the served
+  -- page (serve_live.py) -- the static poster would duplicate it (and show
+  -- the matplotlib controller deck twice), so suppress posters + img= there.
+  local live_wb = live_mode and doc_state and doc_state.is_whiteboard_html
+        and spec.id == "python" and a["figures"] ~= "false"
+  local figs = (#wb_anims > 0 or a["figures"] == "false" or live_wb) and {} or res.figs
+  if #figs == 0 and a["figures"] ~= "false" and not live_wb
+      and a["img"] and a["img"] ~= "" and #wb_anims == 0 then
     local img_p = slash(a["img"])
     if not img_p:match("^%a:/") and img_p:sub(1, 1) ~= "/" then
       img_p = normalize_posix_path(get_html_working_dir() .. "/" .. img_p)

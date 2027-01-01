@@ -10,13 +10,26 @@ under MD2PDF_LIVE=1, transformed by html-collapsible-boxes.lua). This server
   2. serves the whiteboard HTML with live.js injected, plus per-slot endpoints
      for figure PNGs, widget metadata and event dispatch.
 
-The client runtime (live.js, embedded below) builds real HTML controls for
-every captured matplotlib widget -- sliders fire on_changed via set_val,
-buttons fire their clicked callbacks through CallbackRegistry.process with a
-synthesized MouseEvent, radios/checks/textboxes use their public setters, and
-canvas clicks are delivered through fig.canvas.button_press_event with proper
-xdata/ydata. A server-side ticker advances FuncAnimations frame by frame so
-widget fences and plain animation fences both stay alive.
+INTERACTION MODEL -- "exactly like the matplotlib window": there is NO HTML
+control deck. matplotlib draws its Slider/Button/RadioButtons/CheckButtons
+*inside the figure* (the controller deck), so the served figure image already
+shows the real widgets. The server computes each widget's hit geometry in
+image pixels (PNG pixels == canvas display pixels, probe-verified 1:1; y is
+flipped for HTML coords) and ships it in /live/meta. live.js routes clicks and
+drags in image space to the real widget objects:
+
+  - slider:  value = valmin + (valmax-valmin) * fraction-of-track, valstep
+             snapped (click or drag anywhere on the slider row);
+  - button:  CallbackRegistry.process('clicked') with a synthesized
+             MouseEvent (mpl 3.10 draws the button as its own axes patch);
+  - radio:   set_active(option)   -- check: set_active(option) toggles;
+  - textbox: HTML input row (no in-image text entry); Enter -> set_val;
+  - canvas:  clicks outside widgets go through as button_press_event with
+             containing-axes xdata/ydata (mpl_connect handlers).
+
+After every event the figure re-renders, so handle/button/radio states are
+matplotlib's OWN drawing -- the recreated window looks and behaves like the
+Python one. A server-side ticker advances FuncAnimations frame by frame.
 
 Stdlib only. Trust model: identical to a normal compile -- the fences already
 passed the code-trust confirmation at build time; --serve merely runs them
@@ -29,7 +42,6 @@ import base64
 import io
 import json
 import re
-import struct
 import sys
 import threading
 import time
@@ -44,143 +56,164 @@ LIVE_JS = r"""
 (function () {
   var CSS = [
     '.md2pdf-live{border:1px solid #d0d7de;border-radius:8px;padding:10px;margin:1em 0;background:#fff}',
-    '.md2pdf-live-ctl{display:flex;flex-direction:column;gap:6px;margin:8px auto;max-width:760px;font:inherit}',
-    '.md2pdf-live-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
+    '.md2pdf-live-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px auto;max-width:760px;font:inherit}',
     '.md2pdf-live-row label{min-width:9em;font-weight:600}',
-    '.md2pdf-live-row input[type=range]{flex:1 1 auto;min-width:140px}',
-    '.md2pdf-live-val{min-width:4.5em;font-variant-numeric:tabular-nums;text-align:right}',
     '.md2pdf-live-fig{cursor:crosshair}',
-    '.md2pdf-live-status{font-size:0.85em;color:#57606a}',
-    '.md2pdf-live-transport{display:flex;gap:8px;align-items:center;margin-top:6px}'
+    '.md2pdf-live-status{font-size:0.85em;color:#57606a;text-align:center;margin-top:4px}'
   ].join('\n');
   var st = document.createElement('style');
   st.textContent = CSS;
   document.head.appendChild(st);
 
-  function post(n, ev) {
+  function post(n, ev, cb) {
     fetch('/live/' + n + '/event', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(ev)
-    }).catch(function () {});
+    }).then(function (r) { return r.json(); })
+      .then(function () { if (cb) cb(); })
+      .catch(function () {});
   }
 
-  function makeControl(n, w) {
-    var row = document.createElement('div');
-    row.className = 'md2pdf-live-row';
-    if (w.kind === 'slider') {
-      var lab = document.createElement('label');
-      lab.textContent = w.label;
-      var inp = document.createElement('input');
-      inp.type = 'range';
-      inp.min = w.valmin; inp.max = w.valmax; inp.value = w.valinit;
-      if (w.valstep) inp.step = w.valstep;
-      var val = document.createElement('span');
-      val.className = 'md2pdf-live-val';
-      val.textContent = Number(w.valinit).toFixed(w.valstep ? String(w.valstep).split('.')[1] ? String(w.valstep).split('.')[1].length : 0 : 2);
-      inp.addEventListener('input', function () {
-        val.textContent = inp.value;
-        post(n, { kind: 'slider', id: w.id, value: parseFloat(inp.value) });
-      });
-      row.appendChild(lab); row.appendChild(inp); row.appendChild(val);
-    } else if (w.kind === 'button') {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = w.label;
-      b.style.cssText = 'padding:0.2em 1em;cursor:pointer';
-      b.addEventListener('click', function () { post(n, { kind: 'button', id: w.id }); });
-      row.appendChild(b);
-    } else if (w.kind === 'radio') {
-      var rl = document.createElement('label');
-      rl.textContent = 'Mode';
-      row.appendChild(rl);
-      (w.labels || []).forEach(function (t, i) {
-        var wrap = document.createElement('span');
-        var r = document.createElement('input');
-        r.type = 'radio'; r.name = 'live-radio-' + n + '-' + w.id;
-        if (i === w.active) r.checked = true;
-        r.addEventListener('change', function () { post(n, { kind: 'radio', id: w.id, index: i }); });
-        var t2 = document.createElement('span');
-        t2.textContent = ' ' + t + ' ';
-        wrap.appendChild(r); wrap.appendChild(t2);
-        row.appendChild(wrap);
-      });
-    } else if (w.kind === 'check') {
-      var cl = document.createElement('label');
-      cl.textContent = 'Toggles';
-      row.appendChild(cl);
-      (w.labels || []).forEach(function (t, i) {
-        var wrap = document.createElement('span');
-        var c = document.createElement('input');
-        c.type = 'checkbox';
-        if (w.status && w.status[i]) c.checked = true;
-        c.addEventListener('change', function () { post(n, { kind: 'check', id: w.id, index: i }); });
-        var t2 = document.createElement('span');
-        t2.textContent = ' ' + t + ' ';
-        wrap.appendChild(c); wrap.appendChild(t2);
-        row.appendChild(wrap);
-      });
-    } else if (w.kind === 'textbox') {
-      var tl = document.createElement('label');
-      tl.textContent = w.label || 'Value';
-      var ti = document.createElement('input');
-      ti.type = 'text';
-      ti.value = w.text || '';
-      ti.style.cssText = 'flex:1 1 auto;min-width:120px';
-      ti.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter') post(n, { kind: 'textbox', id: w.id, value: ti.value });
-      });
-      row.appendChild(tl); row.appendChild(ti);
-    }
-    return row;
-  }
-
+  // No HTML control deck: the matplotlib widgets ARE part of the rendered
+  // figure (the controller deck inside it -- exactly like the Python window),
+  // so interaction happens in image space. The server sends per-widget hit
+  // boxes (image pixels) in the meta; clicks/drags route to the real widget
+  // objects and the figure re-renders, so every state you see is
+  // matplotlib's own drawing.
   function buildPanel(el, slot, n) {
     el.hidden = false;
     el.innerHTML = '';
+    var widgets = slot.widgets || [];
     var figs = [];
+    var lastRev = -1;
+
+    var status = document.createElement('div');
+    status.className = 'md2pdf-live-status';
+    status.textContent = slot.status || '';
+
+    function applyRev(s) {
+      status.textContent = (s.status || '') + (s.error ? ' | ' + s.error : '');
+      if (s.rev !== lastRev) {
+        lastRev = s.rev;
+        figs.forEach(function (im, k) {
+          im.src = '/live/' + n + '/fig.png?f=' + k + '&r=' + s.rev;
+        });
+      }
+    }
+    function pollNow() {
+      fetch('/live/' + n + '/rev').then(function (r) { return r.json(); })
+        .then(applyRev).catch(function () {});
+    }
+
+    function hitTest(p) {
+      if (!p) return null;
+      var i, j, w, b;
+      for (i = 0; i < widgets.length; i++) {          // fine: radio/check rows
+        w = widgets[i];
+        if (w.boxes) {
+          for (j = 0; j < w.boxes.length; j++) {
+            b = w.boxes[j];
+            if (p.x >= b[0] && p.x <= b[2] && p.y >= b[1] && p.y <= b[3]) {
+              return { id: i, kind: w.kind, sub: j };
+            }
+          }
+        }
+      }
+      for (i = 0; i < widgets.length; i++) {          // coarse: slider/button
+        w = widgets[i];
+        b = w.box;
+        if (b && !w.boxes && p.x >= b[0] && p.x <= b[2] && p.y >= b[1] && p.y <= b[3]) {
+          return { id: i, kind: w.kind, sub: null };
+        }
+      }
+      return null;
+    }
+
     (slot.figures || []).forEach(function (f, fi) {
       var img = document.createElement('img');
       img.className = 'md2pdf-live-fig';
-      img.alt = 'live matplotlib figure ' + (fi + 1) + ' (click to interact)';
-      img.style.cssText = 'width:100%;max-width:100%;height:auto;display:block;margin:0.4em auto';
+      img.alt = 'live matplotlib figure ' + (fi + 1)
+              + ': its sliders/buttons are part of the image -- click or drag them';
+      img.draggable = false;
+      img.style.cssText = 'width:100%;max-width:100%;height:auto;display:block;'
+                        + 'margin:0.4em auto;cursor:crosshair;user-select:none;'
+                        + '-webkit-user-drag:none';
       img.src = '/live/' + n + '/fig.png?f=' + fi + '&r=0';
-      img.addEventListener('click', function (ev) {
+      var dragId = null;
+      var pendingCanvas = null;
+
+      function pt(ev) {
         var r = img.getBoundingClientRect();
-        if (r.width === 0 || r.height === 0) return;
-        post(n, {
-          kind: 'canvas_click', fig: fi,
-          x: (ev.clientX - r.left) / r.width,
-          y: (ev.clientY - r.top) / r.height
-        });
+        if (r.width === 0 || r.height === 0 || !img.naturalWidth) return null;
+        return {
+          x: (ev.clientX - r.left) * (img.naturalWidth / r.width),
+          y: (ev.clientY - r.top) * (img.naturalHeight / r.height)
+        };
+      }
+
+      img.addEventListener('mousedown', function (ev) {
+        ev.preventDefault();
+        var p = pt(ev);
+        var h = hitTest(p);
+        if (h && h.kind === 'slider') {
+          dragId = h.id;
+          post(n, { kind: 'slider_drag', id: h.id, x: p.x, y: p.y }, pollNow);
+        } else if (h) {
+          post(n, { kind: 'hit', x: p.x, y: p.y }, pollNow);
+        } else if (p) {
+          var r = img.getBoundingClientRect();
+          pendingCanvas = { fig: fi,
+                            fx: (ev.clientX - r.left) / r.width,
+                            fy: (ev.clientY - r.top) / r.height };
+        }
       });
+      img.addEventListener('mousemove', function (ev) {
+        var p = pt(ev);
+        if (dragId !== null) {
+          if (p) post(n, { kind: 'slider_drag', id: dragId, x: p.x, y: p.y });
+          return;
+        }
+        img.style.cursor = hitTest(p) ? 'pointer' : 'crosshair';
+      });
+      function endDrag() { dragId = null; }
+      img.addEventListener('mouseup', function (ev) {
+        if (dragId !== null) { endDrag(); return; }
+        if (pendingCanvas) {
+          post(n, { kind: 'canvas_click', fig: pendingCanvas.fig,
+                    x: pendingCanvas.fx, y: pendingCanvas.fy }, pollNow);
+          pendingCanvas = null;
+        }
+      });
+      img.addEventListener('mouseleave', endDrag);
+      window.addEventListener('mouseup', endDrag);
       el.appendChild(img);
       figs.push(img);
     });
-    var ctl = document.createElement('div');
-    ctl.className = 'md2pdf-live-ctl';
-    (slot.widgets || []).forEach(function (w) { ctl.appendChild(makeControl(n, w)); });
-    var tr = document.createElement('div');
-    tr.className = 'md2pdf-live-transport';
-    var status = document.createElement('span');
-    status.className = 'md2pdf-live-status';
-    status.textContent = slot.status || '';
-    tr.appendChild(status);
-    ctl.appendChild(tr);
-    el.appendChild(ctl);
 
-    var lastRev = -1;
-    setInterval(function () {
-      fetch('/live/' + n + '/rev').then(function (r) { return r.json(); }).then(function (s) {
-        status.textContent = (s.status || '') + (s.error ? ' | ' + s.error : '');
-        if (s.rev !== lastRev) {
-          lastRev = s.rev;
-          figs.forEach(function (img, fi) {
-            img.src = '/live/' + n + '/fig.png?f=' + fi + '&r=' + s.rev;
-          });
+    // TextBox widgets have no in-image text entry: one HTML input per box.
+    widgets.forEach(function (w) {
+      if (w.kind !== 'textbox') return;
+      var row = document.createElement('div');
+      row.className = 'md2pdf-live-row';
+      var lab = document.createElement('label');
+      lab.textContent = w.label || 'Value';
+      var inp = document.createElement('input');
+      inp.type = 'text';
+      inp.value = w.text || '';
+      inp.style.cssText = 'flex:1 1 auto;min-width:120px';
+      inp.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          post(n, { kind: 'textbox', id: w.id, value: inp.value }, pollNow);
         }
-      }).catch(function () {});
-    }, 300);
+      });
+      row.appendChild(lab);
+      row.appendChild(inp);
+      el.appendChild(row);
+    });
+
+    el.appendChild(status);
+    setInterval(pollNow, 300);
   }
 
   fetch('/live/meta').then(function (r) { return r.json(); }).then(function (meta) {
@@ -328,6 +361,57 @@ class LiveSlot:
                 self.widgets.append(meta)
                 self._widget_objs.append((w, kind))
 
+            # ---- image-space hit geometry --------------------------------
+            # live.js routes clicks/drags to the real widgets using these
+            # boxes. PNG pixels == canvas display pixels (probe-verified
+            # 1:1); matplotlib display y is bottom-up, HTML image y is
+            # top-down, so every box is y-flipped here.
+            try:
+                for wi, (w, kind) in enumerate(self._widget_objs):
+                    ax = getattr(w, "ax", None)
+                    fig = getattr(ax, "figure", None)
+                    if fig is None or not any(fig is f for f in self.figures):
+                        continue
+                    cw, ch = fig.canvas.get_width_height()
+                    ren = fig.canvas.get_renderer()
+                    meta = self.widgets[wi]
+                    if kind == "slider":
+                        bb = w.ax.get_window_extent(ren)
+                        meta["box"] = [round(bb.x0), round(ch - bb.y1),
+                                       round(bb.x1), round(ch - bb.y0)]
+                        tb = w.track.get_window_extent(ren)
+                        if getattr(w, "orientation", "horizontal") == "vertical":
+                            meta["map"] = {"axis": "y", "min": float(tb.y0),
+                                           "max": float(tb.y1), "ch": float(ch)}
+                        else:
+                            meta["map"] = {"axis": "x", "min": float(tb.x0),
+                                           "max": float(tb.x1)}
+                    elif kind == "button":
+                        bb = w.ax.get_window_extent(ren)
+                        meta["box"] = [round(bb.x0), round(ch - bb.y1),
+                                       round(bb.x1), round(ch - bb.y0)]
+                    elif kind in ("radio", "check"):
+                        # one row band per option inside the widget axes:
+                        # unambiguous and generous, like the GUI's hit areas
+                        ab = w.ax.get_window_extent(ren)
+                        coll = w._buttons if kind == "radio" else w._checks
+                        offs = coll.get_offsets()
+                        try:
+                            pts = w.ax.transData.transform(offs)
+                        except Exception:
+                            pts = offs
+                        boxes = []
+                        n_opt = len(w.labels)
+                        half = max(8.0, ab.height / max(1, n_opt) / 2.0)
+                        for i in range(n_opt):
+                            oy = (float(pts[i][1]) if i < len(pts)
+                                  else ab.y0 + ab.height * (1 - (i + 0.5) / n_opt))
+                            boxes.append([round(ab.x0), round(ch - (oy + half)),
+                                          round(ab.x1), round(ch - (oy - half))])
+                        meta["boxes"] = boxes
+            except Exception:
+                pass
+
             # animation frame sequences (ticker)
             tick_intervals = []
             for ani in captured_anims:
@@ -389,18 +473,60 @@ class LiveSlot:
                 self.dirty = False
             return self._png_cache[key]
 
-    def figure_sizes(self):
-        # NOTE: no lock here -- meta() calls this while ALREADY holding
-        # self.lock, and threading.Lock is not reentrant (nested acquire
-        # self-deadlocked /live/meta, probe-verified).
-        out = []
-        for fig in self.figures:
-            try:
-                w, h = fig.canvas.get_width_height()
-            except Exception:
-                w = h = 0
-            out.append({"w": w, "h": h})
-        return out
+    # -- widget interaction (image space) ---------------------------------------
+    def _hit_widget(self, x_img: float, y_img: float):
+        """(widget_index, kind, option_index_or_None) under an image point;
+        fine-grained radio/check rows first, then slider/button boxes."""
+        for wi, (w, kind) in enumerate(self._widget_objs):
+            if kind not in ("radio", "check"):
+                continue
+            for i, b in enumerate(self.widgets[wi].get("boxes", [])):
+                if b[0] <= x_img <= b[2] and b[1] <= y_img <= b[3]:
+                    return wi, kind, i
+        for wi, (w, kind) in enumerate(self._widget_objs):
+            if kind not in ("slider", "button"):
+                continue
+            b = self.widgets[wi].get("box")
+            if b and b[0] <= x_img <= b[2] and b[1] <= y_img <= b[3]:
+                return wi, kind, None
+        return None, None, None
+
+    def _set_slider_from_x(self, w, meta, x_img: float, y_img: float):
+        """Map an image-space position to the slider value the way the GUI
+        drag does: fraction along the track extent, valstep-snapped, clamped;
+        set_val fires the user's on_changed callbacks."""
+        m = meta.get("map") or {}
+        try:
+            lo_t, hi_t = float(m.get("min")), float(m.get("max"))
+        except (TypeError, ValueError):
+            return
+        if hi_t <= lo_t:
+            return
+        if m.get("axis") == "y":
+            ch = float(m.get("ch", 0.0))
+            pos = ch - float(y_img)          # display y is bottom-up
+        else:
+            pos = float(x_img)
+        frac = (pos - lo_t) / (hi_t - lo_t)
+        frac = min(1.0, max(0.0, frac))
+        lo, hi = float(w.valmin), float(w.valmax)
+        val = lo + (hi - lo) * frac
+        step = float(w.valstep) if w.valstep else None
+        if step and step > 0:
+            val = lo + round((val - lo) / step) * step
+        val = min(hi, max(lo, val))
+        w.set_val(round(val, 10))
+
+    def _fire_button(self, w):
+        from matplotlib.backend_bases import MouseEvent, MouseButton
+        e = None
+        try:
+            if w.ax.figure is not None:
+                e = MouseEvent("button_pressed", w.ax.figure.canvas, 0, 0,
+                               button=MouseButton.LEFT)
+        except Exception:
+            e = None                          # handlers here ignore the event
+        w._observers.process("clicked", e)
 
     # -- events -----------------------------------------------------------------
     def handle_event(self, ev: dict):
@@ -409,6 +535,31 @@ class LiveSlot:
             try:
                 if kind == "transport":
                     self.playing = bool(ev.get("playing"))
+                elif kind == "hit":
+                    # click routed by live.js hit-testing; the server
+                    # re-checks the geometry (authoritative dispatch)
+                    wi, wk, sub = self._hit_widget(float(ev.get("x", 0)),
+                                                   float(ev.get("y", 0)))
+                    if wk == "slider":
+                        self._set_slider_from_x(self._widget_objs[wi][0],
+                                                self.widgets[wi],
+                                                float(ev.get("x", 0)),
+                                                float(ev.get("y", 0)))
+                    elif wk == "button":
+                        self._fire_button(self._widget_objs[wi][0])
+                    elif wk == "radio":
+                        self._widget_objs[wi][0].set_active(int(sub))
+                    elif wk == "check":
+                        self._widget_objs[wi][0].set_active(int(sub))  # toggle
+                    self.status = "live (interactive)"
+                elif kind == "slider_drag":
+                    wi = int(ev.get("id", -1))
+                    if 0 <= wi < len(self._widget_objs) and self._widget_objs[wi][1] == "slider":
+                        self._set_slider_from_x(self._widget_objs[wi][0],
+                                                self.widgets[wi],
+                                                float(ev.get("x", 0)),
+                                                float(ev.get("y", 0)))
+                        self.status = "live (interactive)"
                 elif kind == "canvas_click":
                     # FigureCanvasAgg has no button_press_event helper (mpl
                     # 3.10 probe): synthesize the MouseEvent, attach data
@@ -438,13 +589,7 @@ class LiveSlot:
                         if wkind == "slider":
                             w.set_val(float(ev.get("value", w.val)))
                         elif wkind == "button":
-                            from matplotlib.backend_bases import MouseEvent, MouseButton
-                            if self.figures:
-                                e = MouseEvent("button_pressed", self.figures[0].canvas,
-                                               0, 0, button=MouseButton.LEFT)
-                            else:
-                                e = None            # handlers here ignore the event
-                            w._observers.process("clicked", e)
+                            self._fire_button(w)
                         elif wkind == "radio":
                             w.set_active(int(ev.get("index", 0)))
                         elif wkind == "check":
@@ -460,13 +605,35 @@ class LiveSlot:
 
     def meta(self):
         with self.lock:
+            # slider values are read live (the client shows the current knob
+            # position); boxes/map ride along for image-space hit-testing
+            widgets = []
+            for wm, (w, kind) in zip(self.widgets, self._widget_objs):
+                m = dict(wm)
+                try:
+                    if kind == "slider":
+                        m["val"] = float(w.val)
+                    elif kind == "radio":
+                        m["active"] = int(w.index_selected or 0)
+                    elif kind == "check":
+                        m["status"] = [bool(s) for s in w.get_status()]
+                except Exception:
+                    pass
+                widgets.append(m)
+            sizes = []
+            for fig in self.figures:
+                try:
+                    fw, fh = fig.canvas.get_width_height()
+                except Exception:
+                    fw = fh = 0
+                sizes.append({"w": fw, "h": fh})
             return {
                 "idx": self.idx,
                 "status": self.status,
                 "error": self.error,
                 "playing": self.playing,
-                "widgets": self.widgets,
-                "figures": self.figure_sizes(),
+                "widgets": widgets,
+                "figures": sizes,
             }
 
     def stop(self):

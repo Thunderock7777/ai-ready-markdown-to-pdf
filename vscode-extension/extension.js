@@ -644,9 +644,11 @@ function transformHtmlForWebview(html, opts) {
 :root { --wb-toolbar-h: 0px !important; }
 html { scroll-behavior: auto !important; }
 body { padding-top: 12px !important; }
-#floatingToolbar, #wbSaveAsModal, #wbUnsavedPopup, #wbBoxModalBackdrop,
+/* Do not hide the box modal: latex.css hides it unless .is-open, and
+   popup-mode marginboxes rely on that modal to open. */
+#floatingToolbar, #wbSaveAsModal, #wbUnsavedPopup,
 #wbTocDrawer, #wbGraphWorkspace, #wbCdnOfflineBanner, #viewerCompatWarning,
-.wb-unsaved-popup, .wb-box-modal-backdrop { display: none !important; }
+.wb-unsaved-popup { display: none !important; }
 </style>\n`;
   out = out.replace(/<head([^>]*)>/i, (m) => `${m}\n${cspMeta}`);
   out = out.replace(/<\/head>/i, (m) => `${previewCss}${m}`);

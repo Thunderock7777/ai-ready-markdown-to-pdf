@@ -41,6 +41,10 @@ assert(
   /<link id="wbVsCodeCssLink" rel="stylesheet" href="[^"]*\/latex\.css">/.test(out),
   'latex.css <link> missing despite no real stylesheet link in input'
 );
-assert(/#wbUnsavedPopup[^}]*display:\s*none\s*!important/.test(out), '#wbUnsavedPopup not hidden');
-assert(/#wbBoxModalBackdrop[^}]*display:\s*none\s*!important/.test(out), '#wbBoxModalBackdrop not hidden');
+const previewCss = out.match(/<style id="wbVsCodePreviewCss">([\s\S]*?)<\/style>/);
+assert(previewCss, 'wbVsCodePreviewCss not injected');
+assert(/#wbUnsavedPopup[^}]*display:\s*none\s*!important/.test(previewCss[1]), '#wbUnsavedPopup not hidden');
+const cssRules = previewCss[1].replace(/\/\*[\s\S]*?\*\//g, '');
+assert(!/wbBoxModalBackdrop|wb-box-modal-backdrop/.test(cssRules),
+  'box modal must not be force-hidden: popup-mode marginboxes need #wbBoxModalBackdrop.is-open');
 console.log('transformHtmlForWebview probe OK');

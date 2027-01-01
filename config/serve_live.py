@@ -486,8 +486,15 @@ class _Server:
         if self._html_cache is None:
             text = self.html_path.read_text(encoding="utf-8", errors="replace")
             inject = '<script src="/live.js"></script>\n'
-            if "</body>" in text:
-                text = text.replace("</body>", inject + "</body>", 1)
+            # rfind, NOT replace(..., 1): the FIRST "</body>" can sit inside a
+            # script string literal (wb-viewer.js builds a new-tab document
+            # containing '</body></html>'). Injecting there splices a
+            # "</script>" into that script element, terminates it early and
+            # leaks the rest of wb-viewer.js as visible code at the end of the
+            # page (user-reported). The LAST occurrence is the real tag.
+            idx = text.rfind("</body>")
+            if idx >= 0:
+                text = text[:idx] + inject + text[idx:]
             else:
                 text += inject
             self._html_cache = text.encode("utf-8")

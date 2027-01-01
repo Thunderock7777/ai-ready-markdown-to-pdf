@@ -212,8 +212,10 @@ jobs:
           # user-local tool dirs for the later suite step.
           PANDOC_BIN="$(dirname "$(find "$HOME/.local/share/md2pdf" -name pandoc -type f | head -n 1)")"
           if [ -n "$PANDOC_BIN" ] && [ "$PANDOC_BIN" != "." ]; then echo "$PANDOC_BIN" >> "$GITHUB_PATH"; fi
-          TEX_BIN="$(dirname "$(find "$HOME/.local/share/md2pdf" -name xelatex -type f | head -n 1)")"
+          TEX_BIN="$(dirname "$(find "$HOME/.local/share/md2pdf" -name kpsewhich -type f | head -n 1)")"
           if [ -n "$TEX_BIN" ] && [ "$TEX_BIN" != "." ]; then echo "$TEX_BIN" >> "$GITHUB_PATH"; fi
+          NPM_BIN="$HOME/.local/share/md2pdf/npm-global/bin"
+          if [ -d "$NPM_BIN" ]; then echo "$NPM_BIN" >> "$GITHUB_PATH"; fi
           VENV_BIN="$HOME/.local/share/md2pdf/venv/bin"
           if [ -d "$VENV_BIN" ]; then echo "$VENV_BIN" >> "$GITHUB_PATH"; fi
           echo "MPLCONFIGDIR=$HOME/.cache/matplotlib" >> "$GITHUB_ENV"
@@ -289,6 +291,13 @@ jobs:
           $tex = Get-ChildItem -Path $root -Recurse -Filter "xelatex.exe" -ErrorAction SilentlyContinue |
             Select-Object -First 1
           if ($tex) { $tex.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
+          # setup.py redirects global npm installs to a user-local prefix (no sudo).
+          $npmBin = Join-Path $root "npm-global"
+          if (Test-Path $npmBin) { $npmBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
+          # setup.py generates TeX Live's fonts.conf + cache so XeTeX resolves
+          # TeX-tree font families (DejaVu Sans Mono, Noto Sans) on Windows.
+          $fc = Join-Path $root "TinyTeX\texmf-var\fonts\conf\fonts.conf"
+          if (Test-Path $fc) { "FONTCONFIG_FILE=$fc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
 
       - name: Run Lua/Code-fence Windows regression (native; incl. javac if present)
         shell: pwsh
@@ -319,11 +328,29 @@ jobs:
           # user-local tool dirs for the --check step.
           PANDOC_BIN="$(dirname "$(find "$HOME/.local/share/md2pdf" -name pandoc -type f | head -n 1)")"
           if [ -n "$PANDOC_BIN" ] && [ "$PANDOC_BIN" != "." ]; then echo "$PANDOC_BIN" >> "$GITHUB_PATH"; fi
-          TEX_BIN="$(dirname "$(find "$HOME/.local/share/md2pdf" -name xelatex -type f | head -n 1)")"
+          # TinyTeX's xelatex is a SYMLINK (xelatex -> xetex), so -type f misses
+          # it; find kpsewhich (a regular binary in the same bin dir) instead.
+          TEX_BIN="$(dirname "$(find "$HOME/.local/share/md2pdf" -name kpsewhich -type f | head -n 1)")"
           if [ -n "$TEX_BIN" ] && [ "$TEX_BIN" != "." ]; then echo "$TEX_BIN" >> "$GITHUB_PATH"; fi
+          # setup.py redirects global npm installs to npm-global (no sudo);
+          # its bin dir holds mmdc and must persist to later steps.
+          NPM_BIN="$HOME/.local/share/md2pdf/npm-global/bin"
+          if [ -d "$NPM_BIN" ]; then echo "$NPM_BIN" >> "$GITHUB_PATH"; fi
           VENV_BIN="$HOME/.local/share/md2pdf/venv/bin"
           if [ -d "$VENV_BIN" ]; then echo "$VENV_BIN" >> "$GITHUB_PATH"; fi
           echo "MPLCONFIGDIR=$HOME/.cache/matplotlib" >> "$GITHUB_ENV"
+          FC="$HOME/.local/share/md2pdf/.TinyTeX/texmf-var/fonts/conf/fonts.conf"
+          if [ -f "$FC" ]; then echo "FONTCONFIG_FILE=$FC" >> "$GITHUB_ENV"; fi
 
       - name: Verify setup.py --check
         run: python3 setup.py --check
+
+      - name: Human flow -- source env.sh + compile.py smoke
+        run: |
+          # Exactly what a Linux user does in a new terminal after setup.py:
+          # activate the generated env file, then compile a real fixture.
+          source "$HOME/.local/share/md2pdf/env.sh"
+          command -v pandoc xelatex mmdc
+          mkdir -p /tmp/setup_py_out
+          python3 compile.py tests/cases/test_case2.md --out-dir /tmp/setup_py_out --confirm 0
+          test -s /tmp/setup_py_out/test_case2.pdf

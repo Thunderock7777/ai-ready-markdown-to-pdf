@@ -41,7 +41,6 @@ Lua filters, or any tracked CI/workflow file.
 """
 
 import argparse
-import json
 import lzma
 import os
 import platform
@@ -63,7 +62,8 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 BRANCH = "test-os-independence"
 PANDOC_VERSION = "3.11"
-TINYTEX_RELEASES_API = "https://api.github.com/repos/rstudio/tinytex-releases/releases/latest"
+TINYTEX_RELEASES_LATEST = "https://github.com/rstudio/tinytex-releases/releases/latest"
+TINYTEX_DOWNLOAD_BASE = "https://github.com/rstudio/tinytex-releases/releases/download"
 FANDOLSONG_URL = (
     "https://raw.githubusercontent.com/Yixf-Self/fandol-fonts/master/"
     "FandolSong-Regular/FandolSong-Regular.otf"
@@ -79,6 +79,7 @@ TL_PACKAGES = (
     "hyperref", "bookmark", "xparse", "environ", "refcount",
     "makeidx", "iftex", "ifluatex", "verbatim",
     "mathtools", "placeins", "tcolorbox", "tikzfill", "pdfcol",
+    "colortbl", "array", "longtable", "calc",
     "pgfplots", "circuitikz", "physics", "siunitx", "cancel",
     "mhchem", "chemfig", "listings", "enumitem", "adjustbox",
     "booktabs", "multirow", "footnotehyper", "newunicodechar",
@@ -275,31 +276,48 @@ def ensure_pandoc():
 # ---------------------------------------------------------------------------
 # 2. TinyTeX + explicit tlmgr package list (no auto-install at runtime)
 # ---------------------------------------------------------------------------
-def tinytex_asset_url():
-    """Ask GitHub for the latest rstudio/tinytex-releases asset for this host."""
-    req = urllib.request.Request(TINYTEX_RELEASES_API,
+def _latest_tinytex_tag():
+    """Resolve the latest TinyTeX release tag WITHOUT the GitHub API.
+
+    The REST API is rate-limited to 60 req/hr/IP, which breaks repeated
+    CI/local runs from the same NAT. Instead follow the public
+    /releases/latest redirect: it 302s to /releases/tag/<tag>, and the tag
+    is embedded in every TinyTeX asset name (verified v2026.12.04).
+    """
+    req = urllib.request.Request(TINYTEX_RELEASES_LATEST,
                                  headers={"User-Agent": f"md2pdf-setup-{BRANCH}"})
     with urllib.request.urlopen(req, timeout=60) as resp:
-        release = json.load(resp)
+        final_url = resp.geturl()
+    m = re.search(r"/releases/tag/([^/?#]+)", final_url)
+    if not m:
+        raise RuntimeError(f"could not resolve TinyTeX latest tag from {final_url}")
+    return m.group(1)
+
+
+def tinytex_asset_url():
+    """Build the TinyTeX download URL for this host from the release tag.
+
+    Tag comes from the /releases/latest redirect (no API call -> no rate
+    limit); the asset name follows rstudio/tinytex-releases' stable naming
+    convention (verified against v2026.12.04: glibc, musl and Windows
+    assets all return 200).
+    """
+    tag = _latest_tinytex_tag()
     sys_name, arch = platform.system(), platform.machine().lower()
-    assets = [a["name"] for a in release.get("assets", [])]
     if sys_name == "Windows":
         # The plain .zip (full TinyTeX) extracts uniformly with stdlib zipfile;
         # the .exe installer would need silent-install flags per NSIS/7z.
-        matches = [a for a in assets if a.startswith("TinyTeX-v") and a.endswith(".zip")]
+        name = f"TinyTeX-{tag}.zip"
     elif sys_name == "Darwin":
-        matches = [a for a in assets if a.startswith("TinyTeX-1-darwin-") and a.endswith(".tar.xz")]
+        name = f"TinyTeX-1-darwin-{tag}.tar.xz"
     elif sys_name == "Linux":
         musl = "musl" in platform.libc_ver()[0].lower() or _is_musl()
         arch_tag = "arm64" if arch in ("aarch64", "arm64") else "x86_64"
-        prefix = f"TinyTeX-1-linux{'musl-' if musl else ''}-{arch_tag}-"
-        matches = [a for a in assets if a.startswith(prefix) and a.endswith(".tar.xz")]
+        flavor = f"linux{'musl' if musl else ''}"
+        name = f"TinyTeX-1-{flavor}-{arch_tag}-{tag}.tar.xz"
     else:
-        matches = []
-    if not matches:
-        raise RuntimeError(f"no TinyTeX asset found for {sys_name}/{arch}")
-    name = sorted(matches)[-1]
-    return next(a["browser_download_url"] for a in release["assets"] if a["name"] == name), name
+        raise RuntimeError(f"unsupported platform for TinyTeX: {sys_name}/{arch}")
+    return f"{TINYTEX_DOWNLOAD_BASE}/{tag}/{name}", name
 
 
 def _is_musl():
@@ -328,7 +346,7 @@ def ensure_tinytex():
     xelatex = which("xelatex")
     if not xelatex:
         log("XeLaTeX not found -- installing user-local TinyTeX (full prebuilt bundle).")
-        url, name = tinytex_asset_url() if not DRY_RUN else ("(GitHub API: TinyTeX latest)", "TinyTeX")
+        url, name = tinytex_asset_url() if not DRY_RUN else ("(TinyTeX latest asset, dry run)", "TinyTeX")
         dst = USER_DATA / "downloads" / name
         download(url, dst)
         extract_archive(dst, USER_DATA)
@@ -551,6 +569,138 @@ def check_all():
     return ok
 
 
+def ensure_perl():
+    """Make TinyTeX's tlmgr runnable (POSIX).
+
+    tlmgr is Perl; minimal images ship perl-base WITHOUT File::Find, so
+    `tlmgr install` aborts and the TeX gate fails. Detect it and self-heal:
+    install the distro's `perl` package when possible (root/container, or
+    passwordless sudo), otherwise print the exact one-liner and fail honestly
+    -- a user must never have to debug a missing Perl module by hand.
+    """
+    if platform.system() == "Windows":
+        return True                                    # TinyTeX ships its own perl
+    probe = ["perl", "-MFile::Find", "-e", "1"]
+
+    def perl_ok():
+        r = run(probe, capture=True)
+        return r is not None and r.returncode == 0
+
+    if perl_ok():
+        return True
+    log("tlmgr needs Perl's File::Find; minimal images ship only perl-base.")
+    for pm, hint in (
+        (["apt-get", "install", "-y", "perl"], "sudo apt-get install -y perl"),
+        (["apk", "add", "--no-cache", "perl"], "sudo apk add --no-cache perl"),
+        (["dnf", "install", "-y", "perl"], "sudo dnf install -y perl"),
+    ):
+        if not shutil.which(pm[0]):
+            continue
+        is_root = hasattr(os, "geteuid") and os.geteuid() == 0
+        cmd = pm if is_root else ["sudo", "-n"] + pm
+        # Minimal images wipe apt lists -> refresh so `perl` has a candidate.
+        if pm[0] == "apt-get":
+            run(["apt-get", "update", "-qq"] if is_root else ["sudo", "-n", "apt-get", "update", "-qq"])
+        r = run(cmd)
+        if r is not None and r.returncode == 0 and perl_ok():
+            log("Installed Perl via package manager.")
+            return True
+        log(f"CANNOT INSTALL PERL AUTOMATICALLY. Run `{hint}` and re-run setup.py.")
+        return False
+    log("No known package manager found; install Perl manually and re-run setup.py.")
+    return False
+
+
+def ensure_fontconfig():
+    """Generate TeX Live's fonts.conf and build the fontconfig cache (Win/Linux).
+
+    XeTeX resolves \\IfFontExistsTF / fontspec family names through fontconfig
+    on both Windows (tlpkg/tlpostcode/xetex/conf/fonts.conf) and Linux. A
+    plain TinyTeX bundle ships no fonts.conf, so TeX-tree families like
+    "DejaVu Sans Mono" and "Noto Sans" are invisible -> custom.tex falls
+    through to variable CascadiaMono.ttf (xdvipdfmx "Invalid TTC index") and
+    test_case2's \\newfontfamily{Noto Sans} aborts on a host without system
+    Noto/DejaVu packages. Generate the config and run fc-cache -f once;
+    path_handoff() exports FONTCONFIG_FILE to new shells. macOS uses CoreText
+    and is handled by ensure_macos_fonts() instead.
+    """
+    sys_name = platform.system()
+    if sys_name not in ("Windows", "Linux"):
+        return True
+    tex_root = USER_DATA / ("TinyTeX" if sys_name == "Windows" else ".TinyTeX")
+    conf = tex_root / "texmf-var" / "fonts" / "conf" / "fonts.conf"
+    if not tex_root.is_dir() or not which("fc-cache"):
+        log("TinyTeX / fc-cache not found; skipping fontconfig setup.")
+        return False
+    r = str(tex_root).replace("\\", "/")
+    system_dirs = ("  <dir>C:/Windows/fonts</dir>\n" if sys_name == "Windows"
+                   else "  <dir>/usr/share/fonts</dir>\n  <dir>/usr/local/share/fonts</dir>\n")
+    conf.parent.mkdir(parents=True, exist_ok=True)
+    xml = (
+        '<?xml version="1.0"?>\n'
+        '<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n'
+        '<fontconfig>\n'
+        + system_dirs +
+        f'  <dir>{r}/texmf-dist/fonts/opentype</dir>\n'
+        f'  <dir>{r}/texmf-dist/fonts/truetype</dir>\n'
+        f'  <cachedir>{r}/texmf-var/fonts/cache</cachedir>\n'
+        '</fontconfig>\n'
+    )
+    conf.write_text(xml, encoding="utf-8")
+    os.environ["FONTCONFIG_FILE"] = str(conf)
+    run(["fc-cache", "-f"])
+    log(f"fontconfig ready: {conf}")
+    return True
+
+
+def path_handoff(*, write_env_file):
+    """Expose user-local tool dirs to NEW shells (PATH handoff).
+
+    setup.py extends PATH only inside its own process. Without printing/writing
+    an activation command, a fresh terminal (or a later CI step) cannot find
+    pandoc/xelatex/mmdc -- the exact setup-py-linux failure in run #40.
+    Discovers installed tool dirs even in --check mode (fresh process), so a
+    user who already installed once gets the exact export/set command.
+    """
+    candidates = list(PATH_EXTRAS)
+    if USER_DATA.is_dir():
+        for stem in ("pandoc", "kpsewhich", "mmdc"):
+            for hit in USER_DATA.rglob(stem + "*"):
+                if hit.is_file() and hit.stem.lower() == stem and \
+                        hit.suffix.lower() in ("", ".exe", ".cmd", ".ps1"):
+                    candidates.append(str(hit.parent))
+        venv_bin = USER_DATA / "venv" / "bin"
+        if venv_bin.is_dir():
+            candidates.append(str(venv_bin))
+    dirs = []
+    for d in candidates:
+        p = Path(d)
+        if p.is_dir() and str(p) not in dirs:
+            dirs.append(str(p))
+    if not dirs:
+        return
+    lines = []
+    conf = USER_DATA / ("TinyTeX" if platform.system() == "Windows" else ".TinyTeX") / \
+        "texmf-var" / "fonts" / "conf" / "fonts.conf"
+    if platform.system() == "Windows":
+        lines.append('$env:PATH = "' + ";".join(dirs) + ';$env:PATH"')
+        if conf.is_file():
+            lines.append(f'$env:FONTCONFIG_FILE = "{conf}"')
+        env_file = USER_DATA / "env.ps1"
+    else:
+        lines.append('export PATH="' + ":".join(dirs) + ':$PATH"')
+        if conf.is_file():
+            lines.append(f'export FONTCONFIG_FILE="{conf}"')
+        env_file = USER_DATA / "env.sh"
+    log("To use these tools in a new terminal, run (or source the env file):")
+    for ln in lines:
+        print(f"  {ln}")
+    if write_env_file:
+        env_file.parent.mkdir(parents=True, exist_ok=True)
+        env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        log(f"Env file written: {env_file}")
+
+
 def main():
     global DRY_RUN
     ap = argparse.ArgumentParser(description=f"One-time prerequisite installer ({BRANCH})")
@@ -561,7 +711,9 @@ def main():
     DRY_RUN = args.dry_run
 
     if args.check:
-        return 0 if check_all() else 1
+        ok = check_all()
+        path_handoff(write_env_file=False)   # --check stays strictly read-only
+        return 0 if ok else 1
 
     log(f"=== setup.py ({BRANCH}) on {platform.system()}/{platform.machine()} ===")
     log(f"User-local tools: {USER_DATA}   Repo: {REPO}")
@@ -572,7 +724,8 @@ def main():
             log("aborted by user.")
             return 1
 
-    steps = [ensure_pandoc, ensure_tinytex, ensure_python, ensure_node, ensure_macos_fonts]
+    steps = [ensure_pandoc, ensure_perl, ensure_tinytex, ensure_fontconfig,
+             ensure_python, ensure_node, ensure_macos_fonts]
     results = {}
     for step in steps:
         results[step.__name__] = step()
@@ -581,6 +734,7 @@ def main():
     # Re-run read-only check to give a definitive final verdict.
     extend_path()
     ok = check_all()
+    path_handoff(write_env_file=not DRY_RUN)
     if DRY_RUN:
         return 0
     return 0 if ok else 1

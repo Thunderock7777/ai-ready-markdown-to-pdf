@@ -31,6 +31,12 @@ md2pdf_cache/
 # local runs should point --out-dir at temp, but this keeps the tree clean).
 artifacts/
 
+# ---- Local manual-review outputs --------------------------------------------
+# A4 PDFs + whiteboard_html generated on demand from tests/cases/test_case*.md
+# for manual inspection (tests/run_layout_matrix.py --out-dir manual_check).
+# Never committed.
+manual_check/
+
 # ---- Temporary LaTeX files --------------------------------------------------
 # compile.py works inside %TEMP%, but manual pandoc/xelatex runs inside the
 # repo would land here.
@@ -106,3 +112,6 @@ tests/agent_suites/
 export_repo.py
 # Local CI report.json copies kept at the root for diagnostics (user files).
 /report*.json
+
+# FreeAgent Kit / LaTeX build artifacts
+config/markmap/node_modules/

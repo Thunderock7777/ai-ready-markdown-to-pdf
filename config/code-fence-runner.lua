@@ -518,8 +518,7 @@ def _install_mpl():
         return
     try:
         import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
+        matplotlib.use("Agg")                           # before pyplot initializes
         from matplotlib.figure import Figure
     except ImportError:
         return                                          # matplotlib is optional
@@ -550,6 +549,10 @@ def _install_mpl():
     Figure.savefig = _sv
 
     def _flush():                                      # figures nobody saved: capture, then close
+        # Import pyplot only at exit -- during find_spec("matplotlib.pyplot") it
+        # is still being imported by user code, so importing it here would
+        # recurse and hit a partially initialized matplotlib module.
+        import matplotlib.pyplot as plt
         for _num in list(plt.get_fignums()):
             _fig = plt.figure(_num)
             if _CAPTURE_FIGURES and not getattr(_fig, "_md2pdf_saved", False) and _has_content(_fig):
@@ -557,12 +560,11 @@ def _install_mpl():
             plt.close(_fig)
 
     atexit.register(_flush)
-    plt.show = lambda *a, **k: _flush()
 
 class _MplImportHook:
-    """Install Agg + figure capture the moment user code first imports matplotlib."""
+    """Install Agg + savefig capture just before user code imports pyplot."""
     def find_spec(self, fullname, path=None, target=None):
-        if fullname == "matplotlib" or fullname.startswith("matplotlib."):
+        if fullname == "matplotlib.pyplot" or fullname.startswith("matplotlib.pyplot."):
             sys.meta_path.remove(self)                  # avoid recursion, install once
             _install_mpl()
         return None                                     # let normal import machinery proceed

@@ -344,6 +344,69 @@ LIVE_JS = r"""(function () {
       });
     });
 
+    // Speed control for "the whole window": one row per slot, applied to
+    // every animation in this figure (the server ticker advances them
+    // together). Preset buttons + a custom multiplier input; the active
+    // preset is highlighted and the server keeps the value across reloads.
+    if ((slot.anims || 0) > 0) {
+      var currentSpeed = slot.speed || 1;
+      var srow = document.createElement('div');
+      srow.className = 'md2pdf-live-row';
+      srow.style.cssText = 'justify-content:center;align-items:center;gap:6px';
+      var slab = document.createElement('label');
+      slab.textContent = 'Speed';
+      slab.style.cssText = 'min-width:auto;font-weight:600';
+      srow.appendChild(slab);
+      var speedBtns = [];
+      function markSpeedActive() {
+        speedBtns.forEach(function (b) {
+          var on = Math.abs(parseFloat(b.getAttribute('data-v')) - currentSpeed) < 1e-9;
+          b.style.background = on ? '#2563eb' : '#fff';
+          b.style.color = on ? '#fff' : '';
+          b.style.borderColor = on ? '#2563eb' : '#d0d7de';
+        });
+      }
+      [0.5, 1, 2, 4, 8].forEach(function (v) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = v + '\u00d7';
+        b.setAttribute('data-v', String(v));
+        b.style.cssText = 'padding:0.15em 0.7em;cursor:pointer;border:1px solid #d0d7de;'
+                        + 'border-radius:4px;background:#fff';
+        b.addEventListener('click', function () {
+          currentSpeed = v;
+          markSpeedActive();
+          post(n, { kind: 'speed', value: v }, null);
+        });
+        speedBtns.push(b);
+        srow.appendChild(b);
+      });
+      var clab = document.createElement('span');
+      clab.textContent = 'custom:';
+      clab.style.cssText = 'font-size:0.85em;color:#57606a;margin-left:4px';
+      srow.appendChild(clab);
+      var cin = document.createElement('input');
+      cin.type = 'number';
+      cin.min = '0.1';
+      cin.max = '16';
+      cin.step = '0.1';
+      cin.value = String(currentSpeed);
+      cin.title = 'Custom speed multiplier (0.1-16)';
+      cin.style.cssText = 'width:5em;padding:0.15em 0.3em';
+      cin.addEventListener('change', function () {
+        var v = parseFloat(cin.value);
+        if (isFinite(v)) {
+          currentSpeed = Math.min(16, Math.max(0.1, v));
+          cin.value = String(currentSpeed);
+          markSpeedActive();
+          post(n, { kind: 'speed', value: currentSpeed }, null);
+        }
+      });
+      srow.appendChild(cin);
+      el.appendChild(srow);
+      markSpeedActive();
+    }
+
     // TextBox widgets have no in-image text entry: one HTML input per box.
     widgets.forEach(function (w) {
       if (w.kind !== 'textbox') return;
@@ -422,6 +485,7 @@ class LiveSlot:
         self.rev = 0
         self.dirty = False
         self.playing = True
+        self.speed = 1.0                # animation ticker multiplier (0.1-16)
         self.widgets = []               # metadata dicts for the client
         self._widget_objs = []          # (widget, kind) parallel to widgets
         self.figures = []
@@ -630,7 +694,10 @@ class LiveSlot:
                             pass
                     self.dirty = True
                     self.rev += 1
-                time.sleep(self._tick_interval)
+                # speed multiplier: every animation in this figure advances
+                # together ("speed up the whole window"); 10ms floor keeps a
+                # high multiplier from melting the CPU.
+                time.sleep(max(0.01, self._tick_interval / max(0.1, self.speed)))
             else:
                 time.sleep(0.25)
 
@@ -711,6 +778,11 @@ class LiveSlot:
             try:
                 if kind == "transport":
                     self.playing = bool(ev.get("playing"))
+                elif kind == "speed":
+                    try:
+                        self.speed = min(16.0, max(0.1, float(ev.get("value", 1.0))))
+                    except (TypeError, ValueError):
+                        pass
                 elif kind == "hit":
                     # click routed by live.js hit-testing; the server
                     # re-checks the geometry (authoritative dispatch)
@@ -808,6 +880,8 @@ class LiveSlot:
                 "status": self.status,
                 "error": self.error,
                 "playing": self.playing,
+                "speed": self.speed,
+                "anims": len(self.anims),
                 "widgets": widgets,
                 "figures": sizes,
             }

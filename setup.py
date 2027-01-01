@@ -132,7 +132,7 @@ def extend_path():
             os.environ["PATH"] = str(d) + os.pathsep + cur
 
 
-def run(cmd, *, check=False, capture=False, read_only=False):
+def run(cmd, *, check=False, capture=False, read_only=False, cwd=None):
     """Run a command, honouring --dry-run; return CompletedProcess or None.
 
     `read_only=True` marks pure inspection commands (--version, kpsewhich,
@@ -149,6 +149,7 @@ def run(cmd, *, check=False, capture=False, read_only=False):
         return subprocess.run(
             [str(c) for c in cmd],
             check=check, text=True, errors="replace",
+            cwd=str(cwd) if cwd else None,
             stdout=subprocess.PIPE if capture else None,
             stderr=subprocess.STDOUT if capture else None,
         )
@@ -196,6 +197,17 @@ def extract_archive(archive, target):
     if name.endswith(".zip"):
         with zipfile.ZipFile(archive) as zf:
             zf.extractall(target)
+            if os.name != "nt":
+                # zipfile drops POSIX permission bits. The pandoc macOS zip's
+                # binary would extract non-executable -> shutil.which can't see
+                # it (CI macos job on de22a09: [MISSING] Pandoc). Restore the
+                # unix mode stored in each entry when the zip carries one.
+                for info in zf.infolist():
+                    mode = info.external_attr >> 16
+                    if mode:
+                        p = target / info.filename
+                        if p.exists():
+                            os.chmod(p, mode & 0o777)
     elif name.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar")):
         # lzma is imported so .tar.xz works on every Python build.
         with tarfile.open(archive, "r:*") as tf:
@@ -265,6 +277,10 @@ def ensure_pandoc():
     # Archives wrap binaries in a single top-level `pandoc-3.11/` directory.
     bin_dir = next((p for p in target.rglob("pandoc.exe" if sys_name == "Windows" else "pandoc") if p.is_file()), None)
     if bin_dir:
+        if os.name != "nt":
+            # Belt-and-braces on top of extract_archive's mode restore: the
+            # pandoc macOS zip must end up executable or which() skips it.
+            os.chmod(bin_dir, 0o755)
         PATH_EXTRAS.append(str(bin_dir.parent))
     elif not DRY_RUN:
         log(f"could not locate pandoc binary under {target}")
@@ -404,6 +420,7 @@ def ensure_python():
     probe = "import importlib.util; print(' '.join(m for m in ('numpy','matplotlib','scipy') if importlib.util.find_spec(m) is None))"
     r = run(base + ["-c", probe], capture=True, read_only=True)
     missing = (r.stdout or "").strip().split() if (r and r.returncode == 0) else ["numpy", "matplotlib", "scipy"]
+    active = base
     if missing:
         if platform.system() == "Windows":
             pip_cmd = base + ["-m", "pip", "install", *missing]
@@ -419,25 +436,29 @@ def ensure_python():
             if vpy.is_file():
                 PATH_EXTRAS.append(str(vpy.parent))
                 run([vpy, "-m", "pip", "install", *missing])
+                active = [str(vpy)]
                 log(f"Activated local venv for this session; persist with: export PATH=\"{vpy.parent}:$PATH\"")
-        r = run(base + ["-c", probe], capture=True, read_only=True)
+        # Re-check with the interpreter that RECEIVED the install. Probing the
+        # base python after a venv install is a false negative (CI macos job on
+        # de22a09 logged "still missing" right after a successful venv install).
+        r = run(active + ["-c", probe], capture=True, read_only=True)
         still = (r.stdout or "").strip().split() if (r and r.returncode == 0) else []
         if still and not DRY_RUN:
             log(f"Python modules still missing: {', '.join(still)}")
             return False
     # Warm the font cache once so the FIRST python fence cannot trip the 30s
     # watchdog while scanning system fonts (empirically seen on cold Debian).
-    run(base + ["-c", "import matplotlib.font_manager"], capture=True)
+    run(active + ["-c", "import matplotlib.font_manager"], capture=True)
     return True
 
 
 # ---------------------------------------------------------------------------
 # 4. Node / mermaid-cli / markmap Tree View deps
 # ---------------------------------------------------------------------------
-def npm_install(cmd, *, attempts=4):
+def npm_install(cmd, *, attempts=4, cwd=None):
     """npm treats a transitive 404 as fatal and never retries; mirror CI."""
     for i in range(1, attempts + 1):
-        r = run(cmd)
+        r = run(cmd, cwd=cwd)
         if r is None or r.returncode == 0:
             return True
         log(f"npm attempt {i}/{attempts} failed; retrying in 20s")
@@ -485,8 +506,13 @@ def ensure_node():
 
     mm_view = REPO / "config" / "markmap" / "node_modules" / "markmap-view" / "dist" / "browser" / "index.js"
     if not mm_view.is_file():
-        if not npm_install([npm, "--prefix", str(REPO / "config" / "markmap"),
-                            "install", "--no-audit", "--no-fund"]):
+        # Install from INSIDE config/markmap via cwd, NOT via --prefix: the CI
+        # windows runner's npm ignores --prefix for local installs and ENOENTs
+        # on the CWD's package.json instead (run on de22a09, windows job).
+        # cwd-based `npm install` is what docker/Dockerfile.{debian,alpine}
+        # already proves and works on every platform (repro-tested locally).
+        if not npm_install([npm, "install", "--no-audit", "--no-fund"],
+                           cwd=REPO / "config" / "markmap"):
             log("markmap npm install failed; Tree View + TOC will be absent.")
             return False
     log(f"markmap Tree View deps OK: {mm_view}")

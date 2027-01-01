@@ -1,0 +1,296 @@
+# ============================================================================
+# Human Simulation Suite -- test-os-independence branch
+#
+# Proves the END-TO-END first-run experience exactly like a human user, with
+# NO harness flags anywhere:
+#
+#   1. `setup.py` from a clean checkout, consent prompt answered with `y`
+#   2. a FRESH shell that only sources the generated env file (env.ps1 /
+#      env.sh) -- the same handoff a real user gets after setup.py
+#   3. `compile.py test_caseN.md` for all 9 cases from the cases folder with
+#      NO --out-dir and NO --confirm: the PDF must land BESIDE the input.
+#
+# This is the CI twin of the local suite-4 runs that passed 9/9 on Windows,
+# Debian bookworm, Ubuntu 24.04 and Alpine 3.21 (commit de22a09 era). The
+# debian/alpine legs reproduce the local `human-base-{debian,alpine}` images
+# (bare OS + python3/node22/chromium/fontconfig/perl/xz -- nothing else), so
+# setup.py has to self-heal everything else, like it does on a real machine.
+#
+# macOS is CI-only here by design (no local macOS target).
+# ============================================================================
+
+name: Human Simulation (9 cases, no harness flags)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [test-os-independence]
+
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+
+jobs:
+  # --------------------------------------------------------------------------
+  # Native Windows -- the PowerShell env.ps1 handoff + py launcher path.
+  # --------------------------------------------------------------------------
+  human-sim-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Human flow -- setup.py (y) -> env.ps1 -> 9 cases beside input
+        shell: pwsh
+        run: |
+          $repo = $env:GITHUB_WORKSPACE
+          Set-Location $repo
+          "=== 1. py -3 setup.py (human answers y) ==="
+          'y' | py -3 setup.py 2>&1 |
+            Select-String -Pattern '\[OK\]|\[MISSING\]|READY|INCOMPLETE|Env file|command failed' |
+            ForEach-Object { "  $($_.Line)" }
+
+          "=== 2. FRESH shell: env.ps1 handoff + compile each case like a human ==="
+          . "$env:LOCALAPPDATA\Programs\md2pdf\env.ps1"
+          foreach ($t in @('pandoc', 'xelatex', 'mmdc')) {
+            "  $t : $((Get-Command $t -ErrorAction SilentlyContinue).Source)"
+          }
+          $cases = Join-Path $env:RUNNER_TEMP "human_cases"
+          New-Item -ItemType Directory -Force -Path $cases | Out-Null
+          Copy-Item -Path "$repo\tests\cases\*.md" -Destination $cases
+          Set-Location $cases
+          $pass = 0; $fail = 0
+          for ($n = 1; $n -le 9; $n++) {
+            $log = "$cases\test_case$n.run.log"
+            py -3 "$repo\compile.py" "test_case$n.md" > $log 2>&1
+            $rc = $LASTEXITCODE
+            $pdf = "$cases\test_case$n.pdf"
+            if ($rc -eq 0 -and (Test-Path $pdf) -and ((Get-Item $pdf).Length -gt 0)) {
+              "  [PASS] test_case$n.md  $((Get-Item $pdf).Length) B (beside input)"
+              $pass++
+            } else {
+              $err = (Select-String -LiteralPath $log -Pattern '^\[compile.py\] ERROR|fatal:|Undefined|not found' |
+                Select-Object -First 1).Line
+              if (-not $err) { $err = (Get-Content -LiteralPath $log -Tail 1) }
+              "  [FAIL] test_case$n.md rc=$rc  err=$err"
+              $fail++
+            }
+          }
+          "=== WINDOWS HUMAN SIM: $pass passed, $fail failed of 9 ==="
+          New-Item -ItemType Directory -Force -Path "$repo\artifacts\windows" | Out-Null
+          Copy-Item -Path "$cases\*.pdf" -Destination "$repo\artifacts\windows" -Force -ErrorAction SilentlyContinue
+          if ($pass -ne 9 -or $fail -ne 0) { exit 1 }
+
+      - name: Upload outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: human-sim-windows
+          path: artifacts/windows
+          if-no-files-found: warn
+
+  # --------------------------------------------------------------------------
+  # Native macOS (CI-only target) -- the bash env.sh handoff + CoreText fonts.
+  # Same runner generation as test-os.yml's macOS job (macos-15-intel).
+  # --------------------------------------------------------------------------
+  human-sim-macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Human flow -- setup.py (y) -> env.sh -> 9 cases beside input
+        run: |
+          repo="$GITHUB_WORKSPACE"
+          cd "$repo"
+          echo "=== 1. python3 setup.py (human answers y) ==="
+          echo y | python3 setup.py 2>&1 |
+            grep -E '\[OK\]|\[MISSING\]|READY|INCOMPLETE|Env file|command failed' || true
+          echo "=== 2. FRESH shell: env.sh handoff + compile each case like a human ==="
+          # shellcheck disable=SC1091
+          source "$HOME/.local/share/md2pdf/env.sh"
+          echo "  handoff: pandoc=$(command -v pandoc) xelatex=$(command -v xelatex) mmdc=$(command -v mmdc)"
+          cases="$RUNNER_TEMP/human_cases"
+          rm -rf "$cases"; mkdir -p "$cases"
+          cp tests/cases/*.md "$cases/"
+          cd "$cases"
+          pass=0; fail=0
+          for n in 1 2 3 4 5 6 7 8 9; do
+            python3 "$repo/compile.py" "test_case${n}.md" > "test_case${n}.run.log" 2>&1
+            rc=$?
+            if [ $rc -eq 0 ] && [ -s "test_case${n}.pdf" ]; then
+              echo "  [PASS] test_case${n}.md  $(stat -f%z "test_case${n}.pdf") B (beside input)"
+              pass=$((pass+1))
+            else
+              err=$(grep -m1 -E '^\[compile.py\] ERROR|fatal:|Undefined|not found' "test_case${n}.run.log" || tail -1 "test_case${n}.run.log")
+              echo "  [FAIL] test_case${n}.md rc=$rc  err=$err"
+              fail=$((fail+1))
+            fi
+          done
+          echo "=== MACOS HUMAN SIM: $pass passed, $fail failed of 9 ==="
+          mkdir -p "$repo/artifacts/macos"
+          cp ./*.pdf "$repo/artifacts/macos/" 2>/dev/null || true
+          [ $pass -eq 9 ] && [ $fail -eq 0 ]
+
+      - name: Upload outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: human-sim-macos
+          path: artifacts/macos
+          if-no-files-found: warn
+
+  # --------------------------------------------------------------------------
+  # Native Ubuntu -- the standard glibc/GNU-coreutils leg.
+  # --------------------------------------------------------------------------
+  human-sim-ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Human flow -- setup.py (y) -> env.sh -> 9 cases beside input
+        run: |
+          repo="$GITHUB_WORKSPACE"
+          cd "$repo"
+          echo "=== 1. python3 setup.py (human answers y) ==="
+          echo y | python3 setup.py 2>&1 |
+            grep -E '\[OK\]|\[MISSING\]|READY|INCOMPLETE|Env file|command failed' || true
+          echo "=== 2. FRESH shell: env.sh handoff + compile each case like a human ==="
+          # shellcheck disable=SC1091
+          source "$HOME/.local/share/md2pdf/env.sh"
+          echo "  handoff: pandoc=$(command -v pandoc) xelatex=$(command -v xelatex) mmdc=$(command -v mmdc)"
+          cases="$RUNNER_TEMP/human_cases"
+          rm -rf "$cases"; mkdir -p "$cases"
+          cp tests/cases/*.md "$cases/"
+          cd "$cases"
+          pass=0; fail=0
+          for n in 1 2 3 4 5 6 7 8 9; do
+            python3 "$repo/compile.py" "test_case${n}.md" > "test_case${n}.run.log" 2>&1
+            rc=$?
+            if [ $rc -eq 0 ] && [ -s "test_case${n}.pdf" ]; then
+              echo "  [PASS] test_case${n}.md  $(stat -c%s "test_case${n}.pdf") B (beside input)"
+              pass=$((pass+1))
+            else
+              err=$(grep -m1 -E '^\[compile.py\] ERROR|fatal:|Undefined|not found' "test_case${n}.run.log" || tail -1 "test_case${n}.run.log")
+              echo "  [FAIL] test_case${n}.md rc=$rc  err=$err"
+              fail=$((fail+1))
+            fi
+          done
+          echo "=== UBUNTU HUMAN SIM: $pass passed, $fail failed of 9 ==="
+          mkdir -p "$repo/artifacts/ubuntu"
+          cp ./*.pdf "$repo/artifacts/ubuntu/" 2>/dev/null || true
+          [ $pass -eq 9 ] && [ $fail -eq 0 ]
+
+      - name: Upload outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: human-sim-ubuntu
+          path: artifacts/ubuntu
+          if-no-files-found: warn
+
+  # --------------------------------------------------------------------------
+  # Debian bookworm + Alpine 3.21 legs, inside the SAME bare-OS containers
+  # used for the local 9/9 runs (glibc vs musl/BusyBox). The rw repo mount is
+  # deliberate here (this suite is NOT a security sandbox -- it mirrors a
+  # human's machine, where setup.py writes config/markmap/node_modules too).
+  # --------------------------------------------------------------------------
+  human-sim-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [debian, alpine]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build bare-OS base (python3/node22/chromium/fontconfig/perl/xz only)
+        run: |
+          if [ "${{ matrix.variant }}" = "debian" ]; then
+            cat << 'EOF' > /tmp/Dockerfile.human
+          FROM debian:bookworm-slim
+          # Local-suite twin of human-base-debian: bookworm + apt packages +
+          # Node 22 LTS from nodejs.org (bookworm's node 18 is too old for
+          # current mermaid-cli -- EBADENGINE + runtime breakage, see
+          # docker/Dockerfile.debian step 1b).
+          ENV DEBIAN_FRONTEND=noninteractive
+          RUN apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq \
+           && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends \
+                python3 python3-pip python3-venv ca-certificates curl chromium fontconfig xz-utils perl \
+           && rm -rf /var/lib/apt/lists/*
+          RUN curl -fsSL --retry 5 https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz -o /tmp/node.tar.xz \
+           && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 \
+           && rm -f /tmp/node.tar.xz
+          EOF
+          else
+            cat << 'EOF' > /tmp/Dockerfile.human
+          FROM alpine:3.21
+          # Local-suite twin of human-base-alpine: musl + BusyBox stress test
+          # (apk ships Node 22; bash needed by setup.py's POSIX paths).
+          RUN apk add --no-cache python3 py3-pip py3-virtualenv curl nodejs npm chromium fontconfig xz tar bash perl
+          EOF
+          fi
+          docker build -t "human-sim-${{ matrix.variant }}" -f /tmp/Dockerfile.human /tmp
+
+      - name: Write the human-flow script (identical to the local suite-4 script)
+        run: |
+          cat << 'EOF' > /tmp/human_sim_container.sh
+          #!/bin/bash
+          # Human simulation INSIDE the container: exactly the local
+          # human_9_{debian,alpine}.sh flow (setup.py answered y -> fresh
+          # shell -> env.sh -> compile 9 cases, NO --out-dir/--confirm).
+          set -u
+          echo "=== base tools ==="
+          python3 --version; node --version; command -v fc-cache
+          echo "=== 1. python3 setup.py (human answers y) ==="
+          cd /repo && echo y | python3 setup.py > /tmp/human9_setup.log 2>&1
+          echo "  setup.py rc=$?"
+          grep -E '\[OK\]|\[MISSING\]|READY|INCOMPLETE|export PATH|Env file|command failed' /tmp/human9_setup.log | tail -20
+          echo "=== 2. FRESH shell: env.sh handoff + compile each case like a human ==="
+          bash -lc '
+            source "$HOME/.local/share/md2pdf/env.sh"
+            echo "  handoff: pandoc=$(command -v pandoc) xelatex=$(command -v xelatex) mmdc=$(command -v mmdc)"
+            rm -rf /work/cases
+            mkdir -p /work/cases /out
+            cp /repo/tests/cases/*.md /work/cases/
+            cd /work/cases
+            pass=0; fail=0
+            for n in 1 2 3 4 5 6 7 8 9; do
+              python3 /repo/compile.py "test_case${n}.md" > "/work/cases/test_case${n}.run.log" 2>&1
+              rc=$?
+              if [ $rc -eq 0 ] && [ -s "/work/cases/test_case${n}.pdf" ]; then
+                cp "/work/cases/test_case${n}.pdf" /out/
+                echo "  [PASS] test_case${n}.md  $(stat -c%s "/work/cases/test_case${n}.pdf") B (beside input)"
+                pass=$((pass+1))
+              else
+                echo "  [FAIL] test_case${n}.md rc=$rc  err=$(grep -m1 -E "^\[compile.py\] ERROR|fatal:|Undefined|not found" "/work/cases/test_case${n}.run.log" || tail -1 "/work/cases/test_case${n}.run.log")"
+                fail=$((fail+1))
+              fi
+            done
+            echo "=== HUMAN SIM ($DISTRO): $pass passed, $fail failed of 9 ==="
+            [ $pass -eq 9 ] && [ $fail -eq 0 ]
+          '
+          exit $?
+          EOF
+
+      - name: Human flow inside the container
+        run: |
+          mkdir -p "artifacts/${{ matrix.variant }}"
+          docker run --rm \
+            -e "DISTRO=${{ matrix.variant }}" \
+            -v "$PWD:/repo" \
+            -v "$PWD/artifacts/${{ matrix.variant }}:/out" \
+            -v "/tmp/human_sim_container.sh:/s.sh:ro" \
+            "human-sim-${{ matrix.variant }}" bash /s.sh
+
+      - name: Upload outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: human-sim-${{ matrix.variant }}
+          path: artifacts/${{ matrix.variant }}
+          if-no-files-found: warn

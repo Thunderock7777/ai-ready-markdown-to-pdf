@@ -1,0 +1,5 @@
+# Batch files must keep CRLF line endings on every checkout so cmd.exe runs
+# them reliably (AGENTS.md stack rule). Without this, core.autocrlf=true stores
+# them LF-normalized in the repo and a false/input checkout would hand CI an
+# LF-only .bat.
+*.bat text eol=crlf

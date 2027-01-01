@@ -1,0 +1,60 @@
+# ============================================================================
+# Whiteboard HTML Preview extension test -- test-os-independence branch
+#
+# Runs tests/verify_extension.py on three OS targets. The suite is stdlib-only
+# and dependency-light (node used when present, skipped loudly when not), so it
+# needs NO TeX / pandoc / mermaid toolchain -- just the runners' preinstalled
+# python3 + node. It proves the extension-SPECIFIC surface the render-pipeline
+# suites do not cover:
+#   * package.json packaging metadata + command/activationEvent consistency
+#   * extension.js syntax (node --check) and the three sync patches that keep
+#     the webview preview aligned with this repo's config/ (forced
+#     page-layout=whiteboard_html, Mermaid data-URI wrapper replacement, and
+#     the older bare-PDF-embed fallback)
+#   * the cross-platform installer (dry-run, isolated install, folder naming,
+#     byte-identical extension.js, --keep-cache)
+#   * the Windows .bat shim (CRLF + cmd exit code; skipped on non-Windows)
+#   * repo config/ bundle completeness
+#
+# This is the 5th workflow; with human-sim / layout-matrix / test-os it forms
+# the full CI test matrix on every push to test-os-independence.
+# ============================================================================
+
+name: Extension Test (Whiteboard HTML Preview)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [test-os-independence]
+
+# Cancel superseded runs when a newer commit is pushed.
+concurrency:
+  group: extension-test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+
+jobs:
+  extension-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the extension suite (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: py -3 tests/verify_extension.py
+
+      - name: Run the extension suite (POSIX)
+        if: matrix.os != 'windows-latest'
+        shell: bash
+        run: python3 tests/verify_extension.py

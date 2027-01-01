@@ -1,0 +1,2642 @@
+/*!
+ * LaTeX.css (https://latex.vercel.app/)
+ *
+ * Source: https://github.com/vincentdoerig/latex-css
+ * Licensed under MIT (https://github.com/vincentdoerig/latex-css/blob/master/LICENSE)
+*/
+
+/* LaTeX Typography Font Fallbacks */
+@font-face {
+  font-family: 'Latin Modern';
+  font-style: normal;
+  font-weight: normal;
+  font-display: swap;
+  src: local('Latin Modern Roman'), local('LM-regular'), local('CMU Serif'), local('Computer Modern');
+}
+
+@font-face {
+  font-family: 'Latin Modern';
+  font-style: italic;
+  font-weight: normal;
+  font-display: swap;
+  src: local('Latin Modern Roman Italic'), local('LM-italic'), local('CMU Serif Italic');
+}
+
+@font-face {
+  font-family: 'Latin Modern';
+  font-style: normal;
+  font-weight: bold;
+  font-display: swap;
+  src: local('Latin Modern Roman Bold'), local('LM-bold'), local('CMU Serif Bold');
+}
+
+@font-face {
+  font-family: 'Latin Modern';
+  font-style: italic;
+  font-weight: bold;
+  font-display: swap;
+  src: local('Latin Modern Roman Bold Italic'), local('LM-bold-italic'), local('CMU Serif Bold Italic');
+}
+
+/* Box sizing rules */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:root {
+  --body-color: hsl(0, 5%, 10%);
+  --body-bg-color: hsl(210, 20%, 98%);
+  --link-visited: hsl(0, 100%, 33%);
+  --link-focus-outline: hsl(220, 90%, 52%);
+  --pre-bg-color: hsl(210, 28%, 93%);
+  --kbd-bg-color: hsl(210, 5%, 100%);
+  --kbd-border-color: hsl(210, 5%, 70%);
+  --table-border-color: black;
+  --border-width-thin: 1.36px;
+  --border-width-thick: 2.27px;
+  --sidenote-target-border-color: hsl(55, 55%, 70%);
+  --footnotes-border-color: hsl(0, 0%, 39%);
+  --text-indent-size: 1.463rem; /* In 12pt [Latin Modern font] LaTeX article
+  \parindent =~ 17.625pt; taking also into account the ratio
+  1pt[LaTeX] = (72 / 72.27) * 1pt[HTML], with default 12pt/1rem LaTeX.css font
+  size, the identation value in rem CSS units is:
+  \parindent =~ 17.625 * (72 / 72.27) / 12 = 1.463rem. */
+}
+
+html.latex-dark,
+.latex-dark {
+  --body-color: hsl(0, 0%, 86%);
+  --body-bg-color: hsl(0, 0%, 16%);
+  --link-visited: hsl(196 80% 77%);
+  --link-focus-outline: hsl(215, 63%, 73%);
+  --pre-bg-color: hsl(0, 1%, 25%);
+  --kbd-bg-color: hsl(0, 0%, 16%);
+  --kbd-border-color: hsl(210, 5%, 70%);
+  --table-border-color: white;
+  --sidenote-target-border-color: hsl(0, 0%, 59%);
+  --footnotes-border-color: hsl(0, 0%, 59%);
+  --proof-symbol-filter: invert(80%);
+}
+
+@media (prefers-color-scheme: dark) {
+   .latex-dark-auto {
+    --body-color: hsl(0, 0%, 86%);
+    --body-bg-color: hsl(0, 0%, 16%);
+    --link-visited: hsl(196 80% 77%);
+    --link-focus-outline: hsl(215, 63%, 73%);
+    --pre-bg-color: hsl(0, 1%, 25%);
+    --kbd-bg-color: hsl(0, 0%, 16%);
+    --kbd-border-color: hsl(210, 5%, 70%);
+    --table-border-color: white;
+    --sidenote-target-border-color: hsl(0, 0%, 59%);
+    --footnotes-border-color: hsl(0, 0%, 59%);
+    --proof-symbol-filter: invert(80%);
+  }
+}
+
+/* Remove default margin */
+body,
+h1,
+h2,
+h3,
+h4,
+p,
+ul[class],
+ol[class],
+li,
+figure,
+figcaption,
+dl,
+dd {
+  margin: 0;
+}
+
+/* Make default font-size 1rem and add smooth scrolling to anchors */
+html {
+  font-size: 1rem;
+  color: var(--body-color);
+  background-color: var(--body-bg-color);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+body.libertinus {
+  font-family: 'Libertinus', Georgia, Cambria, 'Times New Roman', Times, serif;
+}
+
+.text-justify {
+  text-align: justify;
+}
+
+:root {
+  --whiteboard-width: 1320px;
+  --document-width: var(--whiteboard-width);
+}
+
+body {
+  font-family: 'Latin Modern', 'Latin Modern Roman', 'Computer Modern', 'TeX Gyre Termes', Georgia, Cambria, 'Times New Roman', Times, serif;
+  line-height: 1.8;
+
+  width: min(100%, var(--document-width, min(94vw, 68rem)));
+  min-width: 0;
+  max-width: 100%;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 3.8rem 1.25rem 1.5rem 1.25rem;
+  box-sizing: border-box;
+  overflow-wrap: break-word;
+
+  counter-reset: theorem definition sidenote-counter;
+
+  color: var(--body-color);
+  background-color: var(--body-bg-color);
+
+  text-rendering: optimizeLegibility;
+
+  /* Allow automatic hyphenation for all text in the document */
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  -moz-hyphens: auto;
+}
+
+p {
+  margin-top: 1rem;
+}
+
+/* Indents paragraphs like in LaTeX documents*/
+.indent-pars p {
+  text-indent: var(--text-indent-size);
+}
+
+.indent-pars p.no-indent,
+p.no-indent {
+  text-indent: 0;
+}
+
+.indent-pars ol p,
+.indent-pars ul p {
+  text-indent: 0;
+}
+
+.indent-pars h2 + p,
+.indent-pars h3 + p,
+.indent-pars h4 + p {
+  text-indent: 0;
+}
+
+/* A elements that don't have a class get default styles */
+a:not([class]) {
+  text-decoration-skip-ink: auto;
+}
+
+/* Make links red */
+a,
+a:visited {
+  color: var(--link-visited);
+}
+
+a:focus {
+  outline-offset: 2px;
+  outline: 2px solid var(--link-focus-outline);
+}
+
+/* Allow line breaks between any two characters */
+.break-all {
+  /*
+    NOTE: Whith `break-all` value no hyphens are shown, even if the word breaks
+    at a hyphenation point
+  */
+  word-break: break-all;
+}
+
+/* Make images easier to work with */
+img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* Center alignment helper */
+.center {
+  text-align: center;
+}
+.center > p {
+  text-align: center;
+}
+.center img {
+  margin: 1em auto;
+  display: block;
+}
+
+/* Inherit fonts for inputs and buttons */
+input,
+button,
+textarea,
+select {
+  font: inherit;
+}
+
+/* Prevent textarea from overflowing */
+textarea {
+  width: 100%;
+}
+
+/* Natural flow and rhythm in articles by default */
+article > * + * {
+  margin-top: 1em;
+}
+
+/* Styles for inline code or code snippets */
+code,
+pre,
+kbd {
+  font-family: Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New',
+    monospace;
+  font-size: 85%;
+  hyphens: none;
+}
+pre {
+  padding: 1rem 1.4rem;
+  max-width: 100%;
+  overflow: auto;
+  border-radius: 4px;
+  background: var(--pre-bg-color);
+}
+pre code {
+  font-size: 95%;
+  position: relative;
+}
+kbd {
+  background: var(--kbd-bg-color);
+  border: 1px solid var(--kbd-border-color);
+  border-radius: 2px;
+  padding: 2px 4px;
+  font-size: 75%;
+}
+
+/* Better tables */
+table:not(.borders-custom) {
+  border-collapse: collapse;
+  border-spacing: 0;
+  width: auto;
+  max-width: 100%;
+  border-top: var(--border-width-thick) solid var(--table-border-color);
+  border-bottom: var(--border-width-thick) solid var(--table-border-color);
+  /* display: block; */
+  overflow-x: auto; /* does not work because element is not block */
+  /* white-space: nowrap; */
+  counter-increment: caption;
+}
+/* add bottom border on column table headings  */
+table:not(.borders-custom) tr > th[scope='col'] {
+  border-bottom: var(--border-width-thin) solid var(--table-border-color);
+}
+/* add right border on row table headings  */
+table:not(.borders-custom) tr > th[scope='row'] {
+  border-right: var(--border-width-thin) solid var(--table-border-color);
+}
+table:not(.borders-custom) > tbody > tr:first-child > td,
+table:not(.borders-custom) > tbody > tr:first-child > th {
+  border-top: var(--border-width-thin) solid var(--table-border-color);
+}
+table:not(.borders-custom) > tbody > tr:last-child > td,
+table:not(.borders-custom) > tbody > tr:last-child > th {
+  border-bottom: var(--border-width-thin) solid var(--table-border-color);
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.5rem;
+  line-height: 1.1;
+}
+/* Table caption */
+caption {
+  text-align: left;
+  font-size: 0.923em;
+  /* border-bottom: 2pt solid #000; */
+  padding: 0 0.25em 0.25em;
+  width: 100%;
+  margin-left: 0;
+}
+
+caption::before {
+  content: 'Table ' counter(caption) '. ';
+  font-weight: bold;
+}
+
+/* allow scroll on the x-axis */
+.scroll-wrapper {
+  overflow-x: auto;
+}
+
+/* if a table is wrapped in a scroll wrapper,
+  the table cells shouldn't wrap */
+.scroll-wrapper > table td {
+  white-space: nowrap;
+}
+
+/* Table custom borders */
+table.borders-custom {
+  border-collapse: collapse;
+  border-spacing: 0;
+  width: auto;
+  max-width: 100%;
+  overflow-x: auto;
+  counter-increment: caption;
+}
+
+.border-top-thick {
+  border-top: var(--border-width-thick) solid var(--table-border-color);
+}
+.border-right-thick {
+  border-right: var(--border-width-thick) solid var(--table-border-color);
+}
+.border-bottom-thick {
+  border-bottom: var(--border-width-thick) solid var(--table-border-color);
+}
+.border-left-thick {
+  border-left: var(--border-width-thick) solid var(--table-border-color);
+}
+
+.border-top-thin {
+  border-top: var(--border-width-thin) solid var(--table-border-color);
+}
+.border-right-thin {
+  border-right: var(--border-width-thin) solid var(--table-border-color);
+}
+.border-bottom-thin {
+  border-bottom: var(--border-width-thin) solid var(--table-border-color);
+}
+.border-left-thin {
+  border-left: var(--border-width-thin) solid var(--table-border-color);
+}
+
+/* Table column alignment */
+.col-1-l tr > :nth-child(1),
+.col-2-l tr > :nth-child(2),
+.col-3-l tr > :nth-child(3),
+.col-4-l tr > :nth-child(4),
+.col-5-l tr > :nth-child(5),
+.col-6-l tr > :nth-child(6),
+.col-7-l tr > :nth-child(7),
+.col-8-l tr > :nth-child(8),
+.col-9-l tr > :nth-child(9),
+.col-10-l tr > :nth-child(10),
+.col-11-l tr > :nth-child(11),
+.col-12-l tr > :nth-child(12) {
+  text-align: left;
+}
+.col-1-c tr > :nth-child(1),
+.col-2-c tr > :nth-child(2),
+.col-3-c tr > :nth-child(3),
+.col-4-c tr > :nth-child(4),
+.col-5-c tr > :nth-child(5),
+.col-6-c tr > :nth-child(6),
+.col-7-c tr > :nth-child(7),
+.col-8-c tr > :nth-child(8),
+.col-9-c tr > :nth-child(9),
+.col-10-c tr > :nth-child(10),
+.col-11-c tr > :nth-child(11),
+.col-12-c tr > :nth-child(12) {
+  text-align: center;
+}
+.col-1-r tr > :nth-child(1),
+.col-2-r tr > :nth-child(2),
+.col-3-r tr > :nth-child(3),
+.col-4-r tr > :nth-child(4),
+.col-5-r tr > :nth-child(5),
+.col-6-r tr > :nth-child(6),
+.col-7-r tr > :nth-child(7),
+.col-8-r tr > :nth-child(8),
+.col-9-r tr > :nth-child(9),
+.col-10-r tr > :nth-child(10),
+.col-11-r tr > :nth-child(11),
+.col-12-r tr > :nth-child(12) {
+  text-align: right;
+}
+
+/* Format figure captions (based on table captions) */
+figure {
+  counter-increment: figcaption;
+}
+figcaption {
+  text-align: left;
+  font-size: 0.923em;
+  padding: 0.25em 0.25em 0;
+  width: 100%;
+  margin-left: 0;
+}
+figcaption::before {
+  content: 'Figure ' counter(figcaption) '. ';
+  font-weight: bold;
+}
+/* Center images inside <figure> (markdown block images ![alt](url)) with the
+   same ~1em vertical padding .center gives code-fence figures, so every figure
+   is centered in the HTML too (LaTeX already centers them via \centering). */
+figure img {
+  margin: 1em auto;
+}
+
+/* Center align the title */
+h1:first-child {
+  text-align: center;
+}
+
+/* Nested ordered list for ToC */
+nav ol {
+  counter-reset: item;
+  padding-left: 2rem;
+}
+nav ol > li {
+  display: block;
+}
+nav ol > li::before {
+  content: counters(item, '.') ' ';
+  counter-increment: item;
+  padding-right: 0.85rem;
+}
+
+/* Center definitions (most useful for display equations) */
+dl dd {
+  text-align: center;
+}
+
+/* Theorem */
+.theorem {
+  counter-increment: theorem;
+  display: block;
+  margin: 12px 0;
+  font-style: italic;
+}
+.theorem::before {
+  content: 'Theorem ' counter(theorem) '. ';
+  font-weight: bold;
+  font-style: normal;
+}
+
+/* Lemma */
+.lemma {
+  counter-increment: theorem;
+  display: block;
+  margin: 12px 0;
+  font-style: italic;
+}
+.lemma::before {
+  content: 'Lemma ' counter(theorem) '. ';
+  font-weight: bold;
+  font-style: normal;
+}
+
+/* Proof */
+.proof {
+  display: block;
+  margin: 12px 0;
+  font-style: normal;
+  position: relative;
+}
+.proof::before {
+  content: 'Proof. ' attr(title);
+  font-style: italic;
+}
+.proof::after {
+  content: '◾️';
+  filter: var(--proof-symbol-filter);
+  position: absolute;
+  right: -12px;
+  bottom: -2px;
+}
+
+/* Definition */
+.definition {
+  counter-increment: definition;
+  display: block;
+  margin: 12px 0;
+  font-style: normal;
+}
+.definition::before {
+  content: 'Definition ' counter(definition) '. ';
+  font-weight: bold;
+  font-style: normal;
+}
+
+/* Center align author name, use small caps and add vertical spacing  */
+.author {
+  margin: 0.85rem 0;
+  font-variant-caps: small-caps;
+  text-align: center;
+}
+
+/* Sidenotes */
+
+.sidenote {
+  font-size: 0.8rem;
+  float: right;
+  clear: right;
+  width: 18vw;
+  margin-right: -20vw;
+  margin-bottom: 1em;
+  text-indent: 0;
+  /* Right sidenotes explicitly aligned to left for wide screens */
+  text-align: left;
+}
+
+.sidenote.left {
+  float: left;
+  margin-left: -20vw;
+  margin-bottom: 1em;
+  text-indent: 0;
+  /* Left sidenotes explicitly aligned to right for wide screens */
+  text-align: right;
+}
+
+/* Justify all sidenotes for wide screens when `text-justify` class is used */
+body.text-justify .sidenote,
+body.text-justify .sidenote.left {
+    text-align: justify;
+}
+
+/* (WIP) add border when a sidenote is clicked on */
+.sidenote:target {
+  border: var(--sidenote-target-border-color) 1.5px solid;
+  padding: 0 .5rem;
+  scroll-margin-block-start: 10rem;
+}
+
+/* sidenote counter */
+.sidenote-number {
+  counter-increment: sidenote-counter;
+}
+
+.sidenote-number::after,
+.sidenote::before {
+  position: relative;
+  vertical-align: baseline;
+}
+
+/* add number in main content */
+.sidenote-number::after {
+  content: counter(sidenote-counter);
+  font-size: 0.7rem;
+  top: -0.5rem;
+  left: 0.1rem;
+}
+
+/* add number in front of the sidenote */
+.sidenote-number ~ .sidenote::before {
+  content: counter(sidenote-counter) ' ';
+  font-size: 0.7rem;
+  top: -0.5rem;
+}
+
+label.sidenote-toggle:not(.sidenote-number) {
+  display: none;
+}
+
+/* sidenotes inside blockquotes are indented more */
+blockquote .sidenote {
+  margin-right: -24vw;
+  width: 18vw;
+}
+
+
+label.sidenote-toggle {
+  display: inline;
+  cursor: pointer;
+}
+
+input.sidenote-toggle {
+  display: none;
+}
+
+@media (max-width: 1050px) {
+  label.sidenote-toggle:not(.sidenote-number) {
+    display: inline;
+  }
+  .sidenote {
+    display: none;
+  }
+  .sidenote-toggle:checked + .sidenote {
+    display: block;
+    margin: 0.5rem 1.25rem 1rem 0.5rem;
+    float: left;
+    left: 1rem;
+    clear: both;
+    width: 95%;
+  }
+
+  /* All sidenotes explicitly aligned to left for narrow screens */
+  .sidenote-toggle:checked + .sidenote.left {
+    text-align: left;
+  }
+
+  /* Justify all sidenotes for narrow screens when `text-justify` class is used */
+  body.text-justify .sidenote-toggle:checked + .sidenote.left {
+    text-align: justify;
+  }
+
+  /* tweak indentation of sidenote inside a blockquote */
+  blockquote .sidenote {
+    margin-right: -25vw;
+    width: 16vw;
+  }
+}
+
+/* Make footnote text smaller */
+.footnotes p {
+  line-height: 1.5;
+  font-size: 85%;
+  margin-bottom: 0.4rem;
+}
+.footnotes {
+  border-top: 1px solid var(--footnotes-border-color);
+}
+
+/* Center title and paragraph */
+.abstract,
+.abstract p {
+  text-align: center;
+  margin-top: 0;
+}
+.abstract {
+  margin: 2.25rem 0;
+}
+.abstract > h2 {
+  font-size: 1rem;
+  margin-bottom: -0.2rem;
+}
+
+/* Format the LaTeX symbol correctly (a higher up, e lower) */
+.latex span:nth-child(1) {
+  text-transform: uppercase;
+  font-size: 0.75em;
+  vertical-align: 0.28em;
+  margin-left: -0.48em;
+  margin-right: -0.15em;
+  line-height: 1ex;
+}
+
+.latex span:nth-child(2) {
+  text-transform: uppercase;
+  vertical-align: -0.5ex;
+  margin-left: -0.1667em;
+  margin-right: -0.125em;
+  line-height: 1ex;
+}
+
+/* Prevent line breaks inside an element */
+.whitespace-nowrap {
+  white-space: nowrap;
+}
+
+/* Heading typography */
+h1 {
+  font-size: 2.5rem;
+  line-height: 3.25rem;
+  margin-bottom: 1.625rem;
+}
+
+h2 {
+  font-size: 1.7rem;
+  line-height: 2rem;
+  margin-top: 3rem;
+}
+
+h3 {
+  font-size: 1.4rem;
+  margin-top: 2.5rem;
+}
+
+h4 {
+  font-size: 1.2rem;
+  margin-top: 2rem;
+}
+
+h5 {
+  font-size: 1rem;
+  margin-top: 1.8rem;
+}
+
+h6 {
+  font-size: 1rem;
+  font-style: italic;
+  font-weight: normal;
+  margin-top: 2.5rem;
+}
+
+h3,
+h4,
+h5,
+h6 {
+  line-height: 1.625rem;
+}
+
+h1 + h2 {
+  margin-top: 1.625rem;
+}
+
+h2 + h3,
+h3 + h4,
+h4 + h5 {
+  margin-top: 0.8rem;
+}
+
+h5 + h6 {
+  margin-top: -0.8rem;
+}
+
+h2,
+h3,
+h4,
+h5,
+h6 {
+  margin-bottom: 0.8rem;
+}
+
+
+/* ==========================================================================
+   Interactive Collapsible Container Boxes (whiteboard_html layout)
+   ========================================================================== */
+details.marginbox,
+details.tcolorbox,
+details.vbox {
+  margin: 1.2rem 0;
+  border: 1px solid var(--box-col, #1A9E39);
+  border-left: 6px solid var(--box-col, #1A9E39);
+  border-radius: 4px;
+  background-color: color-mix(in srgb, var(--box-col, #1A9E39) 6%, #ffffff);
+  color: var(--body-color, hsl(0, 5%, 10%));
+  box-shadow: 2px 2px 6px rgba(0, 0, 0, 0.06);
+  overflow: hidden;
+}
+
+body.latex-dark details.marginbox,
+body.latex-dark details.tcolorbox,
+body.latex-dark details.vbox {
+  background-color: color-mix(in srgb, var(--box-col, #1A9E39) 15%, #1c1c1c);
+  color: var(--body-color, hsl(0, 0%, 86%));
+  box-shadow: 2px 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+details.marginbox > summary,
+details.tcolorbox > summary,
+details.vbox > summary {
+  background-color: var(--box-col, #1A9E39);
+  color: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-weight: 700;
+  font-size: 0.95rem;
+  padding: 10px 16px;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+details.marginbox > summary::-webkit-details-marker,
+details.tcolorbox > summary::-webkit-details-marker,
+details.vbox > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.marginbox > summary::before,
+details.tcolorbox > summary::before,
+details.vbox > summary::before {
+  content: "▶";
+  font-size: 0.75rem;
+  margin-right: 10px;
+  transition: transform 0.2s ease;
+}
+
+details.marginbox[open] > summary::before,
+details.tcolorbox[open] > summary::before,
+details.vbox[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+details.marginbox > .marginbox-body,
+details.tcolorbox > .marginbox-body,
+details.vbox > .marginbox-body {
+  position: relative;
+  padding: 12px 16px;
+  color: var(--body-color, hsl(0, 5%, 10%));
+  background-color: transparent;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.wb-flow-section {
+  position: relative;
+}
+
+.wb-flow-section > h1:first-child,
+.marginbox-body > h1:first-child {
+  text-align: left;
+}
+
+/* Lean hierarchical padding for nested boxes: gives innermost blocks maximum reading width */
+.marginbox-body details.marginbox,
+.marginbox-body details.tcolorbox,
+.marginbox-body details.vbox {
+  margin: 0.8rem 0;
+  border-left-width: 4px;
+}
+
+.marginbox-body .marginbox-body {
+  padding: 10px 12px;
+}
+
+.marginbox-body .marginbox-body .marginbox-body {
+  padding: 8px 10px;
+}
+
+/* Floating Breadcrumb Box Window (Default for whiteboard_html) */
+body.wb-boxes-inline {
+  width: var(--document-width, var(--whiteboard-width, 1320px));
+  min-width: var(--document-width, var(--whiteboard-width, 1320px));
+  max-width: none;
+}
+
+body:not(.wb-boxes-inline) details.marginbox > .marginbox-body,
+body:not(.wb-boxes-inline) details.tcolorbox > .marginbox-body,
+body:not(.wb-boxes-inline) details.vbox > .marginbox-body {
+  display: none;
+}
+
+body:not(.wb-boxes-inline) details.marginbox > summary::after,
+body:not(.wb-boxes-inline) details.tcolorbox > summary::after,
+body:not(.wb-boxes-inline) details.vbox > summary::after {
+  content: "Open ↗";
+  margin-left: auto;
+  padding: 2px 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  flex-shrink: 0;
+  opacity: 0.88;
+}
+
+body:not(.wb-boxes-inline) details.marginbox > summary:hover::after,
+body:not(.wb-boxes-inline) details.tcolorbox > summary:hover::after,
+body:not(.wb-boxes-inline) details.vbox > summary:hover::after {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.34);
+}
+
+.wb-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+.wb-box-modal-backdrop {
+  position: fixed;
+  top: var(--wb-toolbar-h, 52px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 8800;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.54);
+  backdrop-filter: blur(3px);
+  box-sizing: border-box;
+}
+
+.wb-box-modal-backdrop.is-open {
+  display: flex;
+}
+
+html.wb-modal-open,
+body.wb-modal-open {
+  overflow: hidden !important;
+}
+
+@media (min-width: 900px) {
+  body.wb-graph-open.wb-graph-split .wb-box-modal-backdrop {
+    left: var(--wb-split-w, 40vw);
+  }
+  body.wb-toc-open:not(.wb-graph-open) .wb-box-modal-backdrop {
+    left: 310px;
+  }
+}
+
+.wb-box-modal {
+  width: min(100%, 940px);
+  max-width: 100%;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1.5px solid var(--modal-box-col, #1A9E39);
+  border-top: 5px solid var(--modal-box-col, #1A9E39);
+  background: var(--body-bg-color, #ffffff);
+  color: var(--body-color, hsl(0, 5%, 10%));
+  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.36);
+  overflow: hidden;
+}
+
+.wb-box-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--modal-box-col, #1A9E39);
+  color: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  flex-shrink: 0;
+}
+
+.wb-box-modal-breadcrumbs {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.wb-box-crumb {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 5px;
+  padding: 3px 9px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 100%;
+  min-width: 0;
+  flex: 0 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  line-height: 1.3;
+}
+
+.wb-box-crumb-ellipsis {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  letter-spacing: 1px;
+}
+
+.wb-box-crumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.wb-box-crumb.is-current {
+  background: rgba(255, 255, 255, 0.94);
+  color: #111827;
+  border-color: transparent;
+  cursor: default;
+  font-weight: 700;
+}
+
+.wb-box-crumb-sep {
+  opacity: 0.82;
+  font-size: 0.85rem;
+  flex: 0 0 auto;
+  user-select: none;
+}
+
+.wb-box-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.wb-box-modal-actions button {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1.3;
+}
+
+.wb-box-modal-actions button:hover {
+  background: rgba(255, 255, 255, 0.32);
+}
+
+.wb-box-modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  padding: 14px 18px 20px 18px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.wb-box-modal-body > .marginbox-body {
+  display: block !important;
+  position: relative;
+  padding: 0;
+  overflow: visible;
+}
+
+body.latex-dark .wb-box-modal {
+  background: var(--body-bg-color, #1e1e1e);
+  color: var(--body-color, #e5e7eb);
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not(.latex-light) .wb-box-modal {
+    background: var(--body-bg-color, #1e1e1e);
+    color: var(--body-color, #e5e7eb);
+  }
+}
+
+@media (max-width: 640px) {
+  .wb-box-modal-backdrop {
+    padding: 8px;
+  }
+  .wb-box-modal-header {
+    padding: 8px 10px;
+  }
+  .wb-box-modal-breadcrumbs {
+    flex-wrap: wrap;
+    max-height: 3.9em;
+    overflow: hidden;
+  }
+  .wb-box-modal-body {
+    padding: 10px 12px 16px 12px;
+  }
+}
+
+/* ==========================================================================
+   MathJax Display & Responsive Math Formatting
+   ========================================================================== */
+
+span.math.inline {
+  font-family: 'Latin Modern Math', 'STIX Two Math', 'Cambria Math', 'Times New Roman', serif;
+}
+
+span.math.display {
+  display: block;
+  text-align: center;
+  font-family: 'Latin Modern Math', 'STIX Two Math', 'Cambria Math', 'Times New Roman', serif;
+  margin: 0.8rem 0;
+  padding: 0.4rem;
+  background: rgba(0, 0, 0, 0.02);
+  border-radius: 4px;
+}
+
+.math.display,
+div.math.display,
+span.math.display,
+mjx-container[display="true"],
+mjx-container[jax="CHTML"][display="true"],
+.MathJax_Display {
+  max-width: 100% !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  padding: 0.5rem 0.25rem;
+}
+
+table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-collapse: collapse;
+  margin: 1rem 0;
+}
+
+pre, code {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+img, svg {
+  max-width: 100%;
+  height: auto;
+}
+
+mjx-container svg {
+  max-width: none !important;
+  height: revert !important;
+}
+
+.CtxtMenu_MenuFrame {
+  z-index: 10050 !important;
+}
+
+.CtxtMenu_ContextMenu,
+.CtxtMenu_Menu,
+.CtxtMenu_Info {
+  z-index: 10051 !important;
+}
+
+/* 2. Automatic System Dark Mode via prefers-color-scheme */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --body-color: hsl(0, 0%, 88%);
+    --body-bg-color: hsl(0, 0%, 13%);
+    --link-visited: hsl(196, 80%, 77%);
+    --link-focus-outline: hsl(215, 63%, 73%);
+    --pre-bg-color: hsl(0, 1%, 20%);
+    --kbd-bg-color: hsl(0, 0%, 16%);
+    --kbd-border-color: hsl(210, 5%, 50%);
+    --table-border-color: #555;
+    --sidenote-target-border-color: hsl(0, 0%, 59%);
+    --footnotes-border-color: hsl(0, 0%, 59%);
+    --proof-symbol-filter: invert(80%);
+  }
+
+  html:not(.latex-light),
+  body:not(.latex-light) {
+    color: var(--body-color) !important;
+    background-color: var(--body-bg-color) !important;
+  }
+
+  body:not(.latex-light) details.marginbox,
+  body:not(.latex-light) details.tcolorbox,
+  body:not(.latex-light) details.vbox {
+    background-color: color-mix(in srgb, var(--box-col, #1A9E39) 14%, #181818) !important;
+    color: hsl(0, 0%, 88%) !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45) !important;
+  }
+
+  body:not(.latex-light) details.marginbox > .marginbox-body,
+  body:not(.latex-light) details.tcolorbox > .marginbox-body,
+  body:not(.latex-light) details.vbox > .marginbox-body {
+    color: hsl(0, 0%, 88%) !important;
+  }
+
+  body:not(.latex-light) img[src^="data:image/svg+xml"] {
+    filter: invert(0.88) hue-rotate(180deg);
+  }
+
+  body:not(.latex-light) .floating-toolbar {
+    background: rgba(32, 33, 36, 0.96);
+    border-bottom-color: rgba(255, 255, 255, 0.14);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+    color: hsl(0, 0%, 90%);
+  }
+
+  body:not(.latex-light) .floating-toolbar button {
+    background: transparent;
+    color: hsl(0, 0%, 90%);
+    border-color: transparent;
+  }
+
+  body:not(.latex-light) .floating-toolbar button:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  body:not(.latex-light) .wb-annot-sep {
+    background: rgba(255, 255, 255, 0.18);
+  }
+
+  body:not(.latex-light) .wb-annot-status {
+    color: #d1d5db;
+  }
+}
+
+/* Explicit class overrides for manual theme toggling */
+body.latex-dark {
+  --body-color: hsl(0, 0%, 88%);
+  --body-bg-color: hsl(0, 0%, 13%);
+  color: var(--body-color) !important;
+  background-color: var(--body-bg-color) !important;
+}
+
+body.latex-dark details.marginbox,
+body.latex-dark details.tcolorbox,
+body.latex-dark details.vbox {
+  background-color: color-mix(in srgb, var(--box-col, #1A9E39) 14%, #181818) !important;
+  color: hsl(0, 0%, 88%) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45) !important;
+}
+
+body.latex-dark details.marginbox > .marginbox-body,
+body.latex-dark details.tcolorbox > .marginbox-body,
+body.latex-dark details.vbox > .marginbox-body {
+  color: hsl(0, 0%, 88%) !important;
+}
+
+body.latex-dark img[src^="data:image/svg+xml"] {
+  filter: invert(0.88) hue-rotate(180deg);
+}
+
+body.latex-dark .floating-toolbar {
+  background: rgba(32, 33, 36, 0.96);
+  border-bottom-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  color: hsl(0, 0%, 90%);
+}
+
+body.latex-dark .floating-toolbar button {
+  background: transparent;
+  color: hsl(0, 0%, 90%);
+  border-color: transparent;
+}
+
+body.latex-dark .floating-toolbar button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+body.latex-dark .wb-annot-sep {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+body.latex-dark .wb-annot-status {
+  color: #d1d5db;
+}
+
+html.latex-dark,
+body.latex-dark {
+  --body-color: hsl(0, 0%, 86%);
+  --body-bg-color: hsl(0, 0%, 16%);
+  color: var(--body-color) !important;
+  background-color: var(--body-bg-color) !important;
+}
+
+html.latex-light,
+body.latex-light {
+  --body-color: hsl(0, 5%, 10%);
+  --body-bg-color: hsl(210, 20%, 98%);
+  color: var(--body-color) !important;
+  background-color: var(--body-bg-color) !important;
+}
+
+body.latex-light img[src^="data:image/svg+xml"] {
+  filter: none !important;
+}
+
+/* 3. Top PDF-Viewer-Style Toolbar (unified controls, pinned at top of viewport) */
+.floating-toolbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  z-index: 10000;
+  background: rgba(243, 244, 246, 0.97);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.14);
+  border-radius: 0;
+  padding: 6px 14px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  user-select: none;
+}
+
+.wb-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.floating-toolbar button {
+  background: transparent;
+  color: hsl(0, 0%, 18%);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+
+.floating-toolbar button:hover {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.floating-toolbar button:active {
+  background: rgba(0, 0, 0, 0.14);
+}
+
+.floating-toolbar button.is-active {
+  background: #2563eb !important;
+  color: #ffffff !important;
+  border-color: #1d4ed8 !important;
+}
+
+.wb-annot-sep {
+  display: inline-block;
+  width: 1px;
+  height: 20px;
+  background: rgba(0, 0, 0, 0.16);
+  margin: 0 4px;
+}
+
+.wb-annot-swatch {
+  width: 18px !important;
+  height: 18px !important;
+  min-width: 18px;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  border: 2px solid rgba(0, 0, 0, 0.25) !important;
+  margin: 0 1px;
+}
+
+.wb-annot-swatch.is-selected {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.wb-annot-size {
+  width: 64px;
+  accent-color: #2563eb;
+  cursor: pointer;
+  margin: 0 2px;
+}
+
+.wb-annot-save-btn {
+  background: #16a34a !important;
+  color: #ffffff !important;
+  border-color: #15803d !important;
+}
+
+.wb-annot-save-btn.is-dirty {
+  box-shadow: 0 0 0 2px #f59e0b;
+}
+
+.wb-has-tip {
+  position: relative;
+}
+
+.wb-tip-left:hover::after,
+.wb-tip-left:focus-visible::after {
+  right: auto !important;
+  left: 0 !important;
+}
+
+.wb-has-tip:hover::after,
+.wb-has-tip:focus-visible::after {
+  content: attr(data-wb-tip);
+  position: absolute;
+  top: calc(100% + 7px);
+  right: 0;
+  white-space: nowrap;
+  background: #111827;
+  color: #f9fafb;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1.3;
+  padding: 5px 9px;
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+  pointer-events: none;
+  z-index: 10025;
+}
+
+body.latex-dark .wb-has-tip:hover::after,
+body.latex-dark .wb-has-tip:focus-visible::after {
+  background: #f9fafb;
+  color: #111827;
+  border-color: rgba(0, 0, 0, 0.14);
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not(.latex-light) .wb-has-tip:hover::after,
+  body:not(.latex-light) .wb-has-tip:focus-visible::after {
+    background: #f9fafb;
+    color: #111827;
+    border-color: rgba(0, 0, 0, 0.14);
+  }
+}
+
+.wb-unsaved-popup {
+  position: fixed;
+  top: 56px;
+  right: 16px;
+  z-index: 10015;
+  display: none;
+  width: min(320px, calc(100vw - 32px));
+  background: #ffffff;
+  color: #111827;
+  border: 1px solid #f59e0b;
+  border-left: 5px solid #f59e0b;
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.wb-unsaved-popup.is-open {
+  display: block;
+}
+
+.wb-unsaved-popup-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+  font-size: 0.9rem;
+}
+
+.wb-unsaved-close {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.wb-unsaved-popup-msg {
+  margin: 0 0 10px 0;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: #4b5563;
+}
+
+.wb-unsaved-popup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wb-unsaved-popup-actions button {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  background: #f3f4f6;
+  color: #111827;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wb-unsaved-popup-actions button.primary {
+  background: #16a34a;
+  color: #ffffff;
+  border-color: #15803d;
+}
+
+body.latex-dark .wb-unsaved-popup {
+  background: #1f2937;
+  color: #f3f4f6;
+}
+
+body.latex-dark .wb-unsaved-popup-msg {
+  color: #d1d5db;
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not(.latex-light) .wb-unsaved-popup {
+    background: #1f2937;
+    color: #f3f4f6;
+  }
+  body:not(.latex-light) .wb-unsaved-popup-msg {
+    color: #d1d5db;
+  }
+}
+
+.wb-annot-save-btn:hover {
+  background: #15803d !important;
+}
+
+.wb-annot-status {
+  font-size: 0.72rem;
+  color: #4b5563;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
+.wb-annot-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 25;
+}
+
+body.wb-annot-draw [data-wb-annot-id] {
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+body.wb-annot-highlight [data-wb-annot-id],
+body.wb-annot-highlight [data-wb-annot-id] * {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.wb-annot-rect {
+  mix-blend-mode: multiply;
+}
+
+body.latex-dark .wb-annot-rect {
+  mix-blend-mode: screen;
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not(.latex-light) .wb-annot-rect {
+    mix-blend-mode: screen;
+  }
+}
+
+body.wb-annot-note [data-wb-annot-id] {
+  cursor: cell;
+}
+
+body.wb-annot-erase .wb-annot-layer .wb-annot-stroke {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+body.wb-annot-erase .wb-annot-layer .wb-annot-rect {
+  pointer-events: all;
+  cursor: pointer;
+}
+
+.wb-save-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 10020;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.48);
+  padding: 16px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.wb-save-modal.is-open {
+  display: flex;
+}
+
+.wb-save-modal-card {
+  width: 100%;
+  max-width: 420px;
+  background: #ffffff;
+  color: #111827;
+  border: 1px solid rgba(0, 0, 0, 0.16);
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+}
+
+.wb-save-modal-card h3 {
+  margin: 0 0 8px 0;
+  font-size: 1.05rem;
+}
+
+.wb-save-modal-card label {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.wb-save-modal-card input[type="text"] {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 0.92rem;
+  margin-bottom: 10px;
+}
+
+.wb-save-modal-hint {
+  margin: 0 0 14px 0;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: #4b5563;
+}
+
+.wb-save-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.wb-save-modal-actions button {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  background: #f3f4f6;
+  color: #111827;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wb-save-modal-actions button.primary {
+  background: #16a34a;
+  color: #ffffff;
+  border-color: #15803d;
+}
+
+body.latex-dark .wb-save-modal-card {
+  background: #1f2937;
+  color: #f3f4f6;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+body.latex-dark .wb-save-modal-card input[type="text"] {
+  background: #111827;
+  color: #f3f4f6;
+  border-color: #374151;
+}
+
+body.latex-dark .wb-save-modal-hint {
+  color: #d1d5db;
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not(.latex-light) .wb-save-modal-card {
+    background: #1f2937;
+    color: #f3f4f6;
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+  body:not(.latex-light) .wb-save-modal-card input[type="text"] {
+    background: #111827;
+    color: #f3f4f6;
+    border-color: #374151;
+  }
+  body:not(.latex-light) .wb-save-modal-hint {
+    color: #d1d5db;
+  }
+}
+
+body.wb-annot-erase .wb-annot-layer .wb-annot-stroke:hover {
+  filter: drop-shadow(0 0 3px #ef4444);
+  opacity: 0.45 !important;
+}
+
+.wb-sticky-note {
+  position: absolute;
+  z-index: 30;
+  min-width: 170px;
+  max-width: 280px;
+  background: #fef08a;
+  color: #1f2937;
+  border: 1px solid #ca8a04;
+  border-radius: 6px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.wb-sticky-note-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 3px 6px;
+  background: rgba(202, 138, 4, 0.22);
+  border-bottom: 1px solid rgba(202, 138, 4, 0.3);
+  cursor: move;
+  font-size: 11px;
+  font-weight: 700;
+  user-select: none;
+}
+
+.wb-sticky-note-del {
+  background: transparent;
+  border: none;
+  color: #7f1d1d;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0 4px;
+  line-height: 1;
+}
+
+/* 3c. Embedded HTML Tab Launcher Cards (```html fence in whiteboard_html) */
+.wb-html-card {
+  margin: 1rem 0;
+  padding: 12px 16px;
+  border: 1px solid rgba(37, 99, 235, 0.35);
+  border-left: 5px solid #2563eb;
+  border-radius: 6px;
+  background: rgba(37, 99, 235, 0.06);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.wb-html-card-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wb-html-card-title {
+  font-weight: 700;
+  font-size: 0.96rem;
+  color: inherit;
+}
+
+.wb-html-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wb-html-meta-pill {
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d;
+}
+
+.wb-html-launch {
+  background: #2563eb;
+  color: #ffffff;
+  border: 1px solid #1d4ed8;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.wb-html-launch:hover {
+  background: #1d4ed8;
+}
+
+.wb-html-missing {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 4px;
+  background: rgba(217, 119, 6, 0.14);
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  color: #92400e;
+  font-size: 0.82rem;
+}
+
+.wb-html-error {
+  border-color: rgba(220, 38, 38, 0.45);
+  border-left-color: #dc2626;
+  background: rgba(220, 38, 38, 0.08);
+  color: #991b1b;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+body.latex-dark .wb-html-card {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(96, 165, 250, 0.4);
+}
+
+body.latex-dark .wb-html-meta-pill {
+  background: rgba(34, 197, 94, 0.18);
+  color: #86efac;
+}
+
+body.latex-dark .wb-html-missing {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+
+body.latex-dark .wb-html-error {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not(.latex-light) .wb-html-card {
+    background: rgba(59, 130, 246, 0.12);
+    border-color: rgba(96, 165, 250, 0.4);
+  }
+  body:not(.latex-light) .wb-html-meta-pill {
+    background: rgba(34, 197, 94, 0.18);
+    color: #86efac;
+  }
+  body:not(.latex-light) .wb-html-missing {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fcd34d;
+  }
+  body:not(.latex-light) .wb-html-error {
+    background: rgba(239, 68, 68, 0.14);
+    color: #fca5a5;
+  }
+}
+
+.wb-sticky-note textarea {
+  display: block;
+  width: 100%;
+  min-height: 54px;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: none;
+  background: transparent;
+  color: #1f2937;
+  resize: both;
+  outline: none;
+  font: inherit;
+}
+
+/* Interactive Markmap Graph View */
+.wb-graph-btn.is-active {
+  background: var(--wb-accent, #2563eb) !important;
+  color: #ffffff !important;
+  border-color: var(--wb-accent, #2563eb) !important;
+}
+
+.wb-graph-workspace {
+  display: none;
+  position: fixed;
+  top: var(--wb-toolbar-h, 52px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 950;
+  flex-direction: column;
+  background: #0f172a;
+  color: #f5eedc;
+  border-top: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+body.wb-graph-open .wb-graph-workspace {
+  display: flex;
+}
+
+body.wb-graph-open.wb-graph-full {
+  overflow: hidden;
+}
+
+body.wb-graph-open.wb-graph-split .wb-graph-workspace {
+  right: auto;
+  width: var(--wb-split-w, 40vw);
+  border-right: 1px solid rgba(148, 163, 184, 0.32);
+  box-shadow: 4px 0 18px rgba(0, 0, 0, 0.25);
+}
+
+.wb-graph-splitter {
+  display: none;
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 20;
+  touch-action: none;
+  background: transparent;
+}
+
+.wb-graph-splitter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 0.12s ease, width 0.12s ease, left 0.12s ease;
+}
+
+.wb-graph-splitter:hover::after,
+.wb-graph-splitter.is-dragging::after {
+  left: 1px;
+  width: 3px;
+  background: #007fd4;
+}
+
+@media (min-width: 900px) {
+  body.wb-graph-open.wb-graph-split .wb-graph-splitter {
+    display: block;
+  }
+  body.wb-graph-open.wb-graph-split {
+    margin-left: var(--wb-split-w, 40vw) !important;
+    width: calc(100vw - var(--wb-split-w, 40vw) - 2rem) !important;
+    min-width: 0 !important;
+    max-width: calc(100vw - var(--wb-split-w, 40vw) - 2rem) !important;
+    padding-left: 1rem !important;
+    padding-right: 1rem !important;
+  }
+  body.wb-graph-open.wb-graph-split .wb-graph-search-wrap input {
+    width: 140px;
+  }
+}
+
+body.wb-is-resizing {
+  cursor: col-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+@media (max-width: 899px) {
+  #btnGraphModeSplit,
+  #wbGraphSplitter {
+    display: none !important;
+  }
+}
+
+.wb-graph-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  background: #1e293b;
+  color: #f5eedc;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.24);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+}
+
+.wb-graph-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.wb-graph-header button,
+.wb-graph-footer button {
+  padding: 4px 9px;
+  border-radius: 5px;
+  border: 1px solid rgba(245, 238, 220, 0.26);
+  background: #0f172a;
+  color: #f5eedc;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1.3;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.wb-graph-header button:hover,
+.wb-graph-footer button:hover {
+  background: #1d4ed8;
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.wb-graph-header button.is-active {
+  background: #2563eb;
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.wb-graph-header button:disabled,
+.wb-graph-footer button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wb-graph-sep {
+  width: 1px;
+  height: 18px;
+  background: rgba(245, 238, 220, 0.22);
+  margin: 0 3px;
+}
+
+.wb-graph-search-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wb-graph-search-wrap input {
+  width: 170px;
+  max-width: 36vw;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(245, 238, 220, 0.30);
+  background: #0f172a;
+  color: #f5eedc;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.wb-graph-search-wrap input::placeholder {
+  color: rgba(245, 238, 220, 0.55);
+}
+
+.wb-graph-search-wrap input:focus {
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.25);
+}
+
+.wb-graph-count {
+  min-width: 40px;
+  text-align: center;
+  font-size: 12px;
+  color: #e2d8be;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-graph-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: #0f172a;
+  --markmap-circle-open-bg: #0f172a;
+  --markmap-text-color: #f5eedc;
+  --markmap-code-bg: rgba(245, 238, 220, 0.14);
+  --markmap-code-color: #fde68a;
+  --markmap-a-color: #93c5fd;
+  --markmap-a-hover-color: #bfdbfe;
+}
+
+#wbGraphWorkspace svg#wbGraphSvg.markmap,
+#wbGraphSvg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --markmap-circle-open-bg: #0f172a !important;
+  --markmap-text-color: #f5eedc !important;
+  --markmap-code-bg: rgba(245, 238, 220, 0.14) !important;
+  --markmap-code-color: #fde68a !important;
+  color: #f5eedc !important;
+}
+
+#wbGraphSvg.markmap .markmap-foreign,
+#wbGraphSvg.markmap .markmap-foreign > div,
+#wbGraphSvg.markmap .markmap-foreign .wb-mm-node {
+  color: #f5eedc !important;
+}
+
+#wbGraphSvg.markmap .katex,
+#wbGraphSvg.markmap .katex * {
+  color: #f5eedc;
+}
+
+#wbGraphSvg foreignObject {
+  overflow: visible;
+}
+
+.wb-mm-node {
+  display: inline-block;
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.35;
+  cursor: pointer;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(30, 41, 59, 0.85);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+#wbGraphSvg .wb-mm-node:hover {
+  background: rgba(96, 165, 250, 0.22);
+}
+
+#wbGraphSvg g.markmap-node.wb-mm-selected > foreignObject .wb-mm-node {
+  background: rgba(59, 130, 246, 0.34);
+  outline: 1.5px solid #60a5fa;
+}
+
+#wbGraphSvg g.markmap-node.wb-mm-match > foreignObject .wb-mm-node {
+  background: rgba(250, 204, 21, 0.26);
+  outline: 1px solid #facc15;
+}
+
+#wbGraphSvg g.markmap-node.wb-mm-current-match > foreignObject .wb-mm-node {
+  background: rgba(249, 115, 22, 0.36);
+  outline: 2px solid #fb923c;
+}
+
+#wbGraphSvg foreignObject .wb-mm-jump {
+  display: none !important;
+}
+
+#wbGraphSvg g.wb-mm-jump-svg {
+  cursor: pointer;
+}
+
+#wbGraphSvg g.wb-mm-jump-svg .wb-mm-jump-bg {
+  fill: rgba(59, 130, 246, 0.24);
+  stroke: rgba(147, 197, 253, 0.58);
+  stroke-width: 1;
+  transition: fill 0.12s, stroke 0.12s;
+}
+
+#wbGraphSvg g.wb-mm-jump-svg .wb-mm-jump-ico {
+  fill: #f5eedc;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  pointer-events: none;
+  user-select: none;
+}
+
+#wbGraphSvg g.wb-mm-jump-svg:hover .wb-mm-jump-bg,
+#wbGraphSvg g.markmap-node.wb-mm-selected g.wb-mm-jump-svg .wb-mm-jump-bg {
+  fill: #2563eb;
+  stroke: #93c5fd;
+}
+
+#wbGraphSvg g.wb-mm-jump-svg:hover .wb-mm-jump-ico,
+#wbGraphSvg g.markmap-node.wb-mm-selected g.wb-mm-jump-svg .wb-mm-jump-ico {
+  fill: #ffffff;
+}
+
+.wb-graph-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px;
+  background: #1e293b;
+  color: #f5eedc;
+  border-top: 1px solid rgba(148, 163, 184, 0.24);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12.5px;
+}
+
+.wb-graph-sel-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.wb-graph-sel-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #f5eedc;
+  font-weight: 500;
+}
+
+.wb-graph-jump-main {
+  background: #2563eb !important;
+  border-color: #60a5fa !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+
+.wb-graph-jump-main:hover:not(:disabled) {
+  background: #1d4ed8 !important;
+}
+
+.wb-graph-hint-text {
+  color: #d6ceb8;
+  font-size: 12px;
+}
+
+@keyframes wbJumpFlashAnim {
+  0% { box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.55); background-color: rgba(37, 99, 235, 0.12); }
+  100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+}
+
+.wb-jump-flash {
+  animation: wbJumpFlashAnim 1.8s ease-out;
+  border-radius: 6px;
+}
+
+/* Graph View keeps deep-slate canvas with cream typography across themes */
+
+/* PDF-Style Table of Contents Sidebar Drawer */
+.wb-toc-btn.is-active {
+  background: var(--wb-accent, #2563eb) !important;
+  color: #ffffff !important;
+  border-color: var(--wb-accent, #2563eb) !important;
+}
+
+.wb-toc-drawer {
+  display: none;
+  position: fixed;
+  top: var(--wb-toolbar-h, 52px);
+  left: 0;
+  bottom: 0;
+  width: 310px;
+  max-width: 86vw;
+  z-index: 8900;
+  flex-direction: column;
+  background: #f8fafc;
+  color: #0f172a;
+  border-right: 1px solid rgba(15, 23, 42, 0.16);
+  box-shadow: 4px 0 18px rgba(0, 0, 0, 0.10);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+}
+
+body.wb-toc-open .wb-toc-drawer {
+  display: flex;
+}
+
+@media (min-width: 900px) {
+  body.wb-toc-open:not(.wb-graph-open) {
+    margin-left: 318px !important;
+  }
+}
+
+.wb-toc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 9px 12px;
+  background: rgba(255, 255, 255, 0.94);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.12);
+}
+
+.wb-toc-title {
+  font-weight: 700;
+  font-size: 13.5px;
+}
+
+.wb-toc-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wb-toc-actions button {
+  padding: 3px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(15, 23, 42, 0.2);
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 12px;
+  cursor: pointer;
+  line-height: 1.25;
+}
+
+.wb-toc-actions button:hover {
+  background: #eff6ff;
+  border-color: #3b82f6;
+}
+
+.wb-toc-filter-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 10px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.1);
+}
+
+.wb-toc-filter-wrap input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(15, 23, 42, 0.22);
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.wb-toc-filter-wrap input:focus {
+  border-color: #2563eb;
+}
+
+.wb-toc-filter-wrap button {
+  padding: 3px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(15, 23, 42, 0.2);
+  background: #ffffff;
+  color: #334155;
+  cursor: pointer;
+}
+
+.wb-toc-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 6px 6px 18px 6px;
+}
+
+.wb-toc-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  line-height: 1.35;
+  transition: background-color 0.1s;
+}
+
+.wb-toc-row:hover {
+  background: rgba(37, 99, 235, 0.1);
+}
+
+.wb-toc-row.is-active {
+  background: rgba(37, 99, 235, 0.16);
+  font-weight: 600;
+}
+
+.wb-toc-row.is-heading > .wb-toc-label {
+  font-weight: 600;
+}
+
+.wb-toc-caret {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin-top: 1px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+}
+
+.wb-toc-caret:hover {
+  background: rgba(148, 163, 184, 0.25);
+  opacity: 1;
+}
+
+.wb-toc-caret.is-spacer {
+  visibility: hidden;
+  cursor: default;
+}
+
+.wb-toc-dot {
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-top: 6px;
+  background: #3b82f6;
+}
+
+.wb-toc-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.wb-toc-children.is-collapsed {
+  display: none;
+}
+
+body.latex-dark .wb-toc-drawer {
+  background: #0f172a;
+  color: #f5eedc;
+  border-right-color: rgba(148, 163, 184, 0.24);
+}
+
+body.latex-dark .wb-toc-header {
+  background: #1e293b;
+  border-bottom-color: rgba(148, 163, 184, 0.24);
+}
+
+body.latex-dark .wb-toc-actions button,
+body.latex-dark .wb-toc-filter-wrap button,
+body.latex-dark .wb-toc-filter-wrap input {
+  background: #0f172a;
+  color: #f5eedc;
+  border-color: rgba(245, 238, 220, 0.28);
+}
+
+body.latex-dark .wb-toc-filter-wrap {
+  border-bottom-color: rgba(148, 163, 184, 0.2);
+}
+
+body.latex-dark .wb-toc-row:hover {
+  background: rgba(96, 165, 250, 0.18);
+}
+
+body.latex-dark .wb-toc-row.is-active {
+  background: rgba(59, 130, 246, 0.30);
+}
+
+body.latex-dark .wb-toc-drawer .katex,
+body.latex-dark .wb-toc-drawer .katex * {
+  color: #f5eedc;
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not(.latex-light) .wb-toc-drawer {
+    background: #0f172a;
+    color: #f5eedc;
+    border-right-color: rgba(148, 163, 184, 0.24);
+  }
+  body:not(.latex-light) .wb-toc-header {
+    background: #1e293b;
+    border-bottom-color: rgba(148, 163, 184, 0.24);
+  }
+  body:not(.latex-light) .wb-toc-actions button,
+  body:not(.latex-light) .wb-toc-filter-wrap button,
+  body:not(.latex-light) .wb-toc-filter-wrap input {
+    background: #0f172a;
+    color: #f5eedc;
+    border-color: rgba(245, 238, 220, 0.28);
+  }
+  body:not(.latex-light) .wb-toc-filter-wrap {
+    border-bottom-color: rgba(148, 163, 184, 0.2);
+  }
+  body:not(.latex-light) .wb-toc-row:hover {
+    background: rgba(96, 165, 250, 0.18);
+  }
+  body:not(.latex-light) .wb-toc-row.is-active {
+    background: rgba(59, 130, 246, 0.30);
+  }
+  body:not(.latex-light) .wb-toc-drawer .katex,
+  body:not(.latex-light) .wb-toc-drawer .katex * {
+    color: #f5eedc;
+  }
+}
+
+/* Responsive Mobile & Small-Tablet Adjustments */
+@media (max-width: 720px) {
+  .floating-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 5px 8px;
+    gap: 4px;
+  }
+  .floating-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+  .wb-toolbar-group {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+  .floating-toolbar button {
+    padding: 5px 8px;
+    font-size: 0.78rem;
+  }
+  .floating-toolbar .wb-has-tip::before,
+  .floating-toolbar .wb-has-tip::after {
+    display: none !important;
+  }
+  .wb-graph-header {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .wb-graph-header::-webkit-scrollbar {
+    display: none;
+  }
+  .wb-graph-group {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+  .wb-graph-header button {
+    padding: 4px 7px;
+    font-size: 11.5px;
+  }
+  .wb-graph-search-wrap input {
+    width: 115px;
+    max-width: 38vw;
+  }
+  .wb-graph-footer {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+}
+
+@media (max-width: 640px) {
+  body {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+  h1 {
+    font-size: 1.75rem;
+    line-height: 1.25;
+  }
+  h2 {
+    font-size: 1.38rem;
+  }
+  h3 {
+    font-size: 1.16rem;
+  }
+  details.marginbox > summary,
+  details.tcolorbox > summary,
+  details.vbox > summary {
+    padding: 9px 11px;
+    font-size: 0.9rem;
+  }
+  pre {
+    padding: 0.75rem 0.9rem;
+    font-size: 80%;
+  }
+  .wb-unsaved-popup {
+    left: 10px;
+    right: 10px;
+    max-width: none;
+    width: auto;
+  }
+  .wb-toc-drawer {
+    width: min(86vw, 310px);
+  }
+  .wb-graph-hint-text {
+    display: none;
+  }
+}
+
+/* 4. Print Stylesheet (@media print) */
+@media print {
+  body {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    margin-left: 0 !important;
+    padding: 0 !important;
+    color: #000 !important;
+    background: #fff !important;
+  }
+
+  .floating-toolbar,
+  .wb-annot-toolbar,
+  .wb-save-modal,
+  .wb-unsaved-popup,
+  .wb-box-modal-backdrop,
+  .wb-graph-workspace,
+  .wb-toc-drawer,
+  .wb-sticky-note-del {
+    display: none !important;
+  }
+
+  details.marginbox,
+  details.tcolorbox,
+  details.vbox {
+    display: block !important;
+    overflow: visible !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+    box-shadow: none !important;
+    border: 1px solid #aaa !important;
+    border-left: 5px solid var(--box-col, #333) !important;
+    margin: 1rem 0 !important;
+  }
+
+  details.marginbox > summary,
+  details.tcolorbox > summary,
+  details.vbox > summary {
+    background-color: #f0f0f0 !important;
+    color: #111 !important;
+    border-bottom: 1px solid #ccc;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  details.marginbox > .marginbox-body,
+  details.tcolorbox > .marginbox-body,
+  details.vbox > .marginbox-body {
+    display: block !important;
+    overflow: visible !important;
+    padding: 10px 14px !important;
+  }
+
+  details.marginbox > summary::before,
+  details.tcolorbox > summary::before,
+  details.vbox > summary::before {
+    content: "▼" !important;
+  }
+
+  img[src^="data:image/svg+xml"] {
+    filter: none !important;
+  }
+}

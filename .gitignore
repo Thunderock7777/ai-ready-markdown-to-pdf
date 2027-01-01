@@ -115,3 +115,10 @@ export_repo.py
 
 # FreeAgent Kit / LaTeX build artifacts
 config/markmap/node_modules/
+
+# ---- VS Code extension bundled assets --------------------------------------
+# The extension's bundled markmap vendor (minified d3 / markmap-view / KaTeX +
+# fonts) is kept out of git exactly like the repo's own config/markmap/vendor/:
+# regenerable, ~1 MB of minified blobs, and install_vscode_extension.py sources
+# it from the repo config/ when that is present (always true inside a checkout).
+vscode-extension/config/markmap/vendor/

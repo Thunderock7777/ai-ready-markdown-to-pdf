@@ -102,6 +102,8 @@ LIVE_JS = r"""(function () {
     var lastRev = -1;
     var pendingRev = -1;
     var pngPending = false;
+    var knownRev = -1;         // newest rev seen (fetches may be suppressed)
+    var suppressFetch = false; // true during slider drags (lag fix)
 
     var status = document.createElement('div');
     status.className = 'md2pdf-live-status';
@@ -109,6 +111,7 @@ LIVE_JS = r"""(function () {
 
     function applyRev(s) {
       status.textContent = (s.status || '') + (s.error ? ' | ' + s.error : '');
+      knownRev = s.rev;
       if (s.rev !== lastRev) schedulePng(s.rev);
     }
     function pollNow() {
@@ -117,6 +120,7 @@ LIVE_JS = r"""(function () {
     }
     function schedulePng(rev) {
       if (rev > pendingRev) pendingRev = rev;
+      if (suppressFetch) return;   // drag in progress: one fetch on release
       if (pngPending) return;
       pngPending = true;
       setTimeout(function () {
@@ -298,6 +302,9 @@ LIVE_JS = r"""(function () {
         var h = hitTest(p);
         if (h && h.kind === 'slider') {
           dragId = h.id;
+          // no heavy server re-renders mid-drag (user: "the whole thing is
+          // lagging"): the local overlay carries the feedback until release
+          suppressFetch = true;
           showSliderOverlay(widgets[h.id], p.x);
           sendDrag(h.id, p, true);
         } else if (h) {
@@ -325,7 +332,9 @@ LIVE_JS = r"""(function () {
         var p = pt(ev);
         if (dragId !== null) {
           dragId = null;
+          suppressFetch = false;
           hideOverlay();
+          schedulePng(knownRev);   // exactly one render on release
           return;
         }
         hideOverlay();
@@ -341,6 +350,8 @@ LIVE_JS = r"""(function () {
       canvas.addEventListener('pointerleave', hideHover);
       canvas.addEventListener('pointercancel', function () {
         dragId = null; pendingCanvas = null; hideOverlay(); hideHover();
+        suppressFetch = false;
+        schedulePng(knownRev);
       });
     });
 
@@ -393,6 +404,21 @@ LIVE_JS = r"""(function () {
       cin.value = String(currentSpeed);
       cin.title = 'Custom speed multiplier (0.1-16)';
       cin.style.cssText = 'width:5em;padding:0.15em 0.3em';
+      // Enter re-applies the box value EVEN WHEN UNCHANGED -- the change
+      // event only fires after an edit, so (user-reported) pressing Enter on
+      // an untouched "3.5" after clicking 8x used to do nothing.
+      cin.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          var v = parseFloat(cin.value);
+          if (isFinite(v)) {
+            currentSpeed = Math.min(16, Math.max(0.1, v));
+            cin.value = String(currentSpeed);
+            markSpeedActive();
+            post(n, { kind: 'speed', value: currentSpeed }, null);
+          }
+        }
+      });
       cin.addEventListener('change', function () {
         var v = parseFloat(cin.value);
         if (isFinite(v)) {
@@ -709,7 +735,11 @@ class LiveSlot:
             key = fi
             if self.dirty or key not in self._png_cache:
                 fig = self.figures[fi]
-                fig.canvas.draw()
+                # savefig draws the figure internally (print_figure); the
+                # explicit canvas.draw() that used to sit here DOUBLED every
+                # render (probe on a physics-like 1260x720 figure: draw 186ms
+                # + savefig 234ms = 422ms vs savefig alone 234ms, and the
+                # savefig-alone output is byte-identical to draw+savefig).
                 buf = io.BytesIO()
                 fig.savefig(buf, format="png")
                 self._png_cache[key] = buf.getvalue()

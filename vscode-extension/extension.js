@@ -555,7 +555,10 @@ function transformHtmlForWebview(html, opts) {
   out = out.split(CDN_BASE_URL).join(repoRootUri);
 
   // Ensure latex.css is linked when Pandoc ran without --embed-resources or CDN mode.
-  if (!out.includes('latex.css')) {
+  // Check for an actual <link href="...latex.css"> -- a plain out.includes('latex.css')
+  // false-positives on the word inside wb-viewer.js comments and leaves the webview
+  // unstyled (pale text on white, viewer chrome visible).
+  if (!/<link\b[^>]*\bhref=["'][^"']*latex\.css["']/i.test(out)) {
     const cssTag = `<link id="wbVsCodeCssLink" rel="stylesheet" href="${configUri}/latex.css">\n`;
     out = out.replace(/<\/head>/i, `${cssTag}</head>`);
   }
@@ -641,7 +644,9 @@ function transformHtmlForWebview(html, opts) {
 :root { --wb-toolbar-h: 0px !important; }
 html { scroll-behavior: auto !important; }
 body { padding-top: 12px !important; }
-#floatingToolbar, #wbSaveAsModal { display: none !important; }
+#floatingToolbar, #wbSaveAsModal, #wbUnsavedPopup, #wbBoxModalBackdrop,
+#wbTocDrawer, #wbGraphWorkspace, #wbCdnOfflineBanner, #viewerCompatWarning,
+.wb-unsaved-popup, .wb-box-modal-backdrop { display: none !important; }
 </style>\n`;
   out = out.replace(/<head([^>]*)>/i, (m) => `${m}\n${cspMeta}`);
   out = out.replace(/<\/head>/i, (m) => `${previewCss}${m}`);

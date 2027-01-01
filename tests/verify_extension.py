@@ -122,6 +122,20 @@ def check_extension_js(ext_dir):
     report("patch: bare Mermaid PDF embed fallback present",
            "fence_[^\"']*\\.pdf" in src)
 
+    # Functional check of transformHtmlForWebview: the webview MUST link
+    # latex.css even when the word appears only inside wb-viewer.js comments,
+    # and MUST hide browser-only viewer overlays (see extension_webview_probe.js).
+    probe = HERE / "extension_webview_probe.js"
+    if have("node") and probe.is_file():
+        r = subprocess.run(["node", str(probe)],
+                           capture_output=True, text=True, errors="replace")
+        report("transformHtmlForWebview links latex.css and hides browser chrome",
+               r.returncode == 0, (r.stderr or "").strip()[-300:])
+    elif not probe.is_file():
+        report("extension_webview_probe.js exists", False, f"missing {probe}")
+    else:
+        skip("transformHtmlForWebview functional probe", "node not on PATH")
+
 
 # ---------------------------------------------------------------------------
 # 3. install_vscode_extension.py -- the cross-platform installer

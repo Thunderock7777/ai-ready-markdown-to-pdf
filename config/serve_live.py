@@ -101,9 +101,17 @@ LIVE_JS = r"""(function () {
     var figs = [];            // {canvas, draw(rev)}
     var lastRev = -1;
     var pendingRev = -1;
-    var pngPending = false;
     var knownRev = -1;         // newest rev seen (fetches may be suppressed)
     var suppressFetch = false; // true during slider drags (lag fix)
+    var lastFetchAt = 0;       // rate-limit animation polls (leave room for clicks)
+    var flushTimer = null;
+    // GIL budget: 3 slots rendering continuously saturate the single Python
+    // process, so clicks wait behind 200-300ms Agg draws (user: "the blue
+    // area is clickable, but not properly responsive"). The server reports
+    // each figure's measured savefig cost; animation-driven frames wait
+    // ~3.5x that cost, leaving CPU headroom while USER events flush instantly.
+    var animInterval = Math.max(140, 3.5 * Math.max.apply(null,
+      (slot.render_ms && slot.render_ms.length ? slot.render_ms : [80]).concat([80])));
 
     var status = document.createElement('div');
     status.className = 'md2pdf-live-status';
@@ -112,28 +120,36 @@ LIVE_JS = r"""(function () {
     function applyRev(s) {
       status.textContent = (s.status || '') + (s.error ? ' | ' + s.error : '');
       knownRev = s.rev;
-      if (s.rev !== lastRev) schedulePng(s.rev);
+      if (s.rev !== lastRev) schedulePng(s.rev, false);
     }
     function pollNow() {
       fetch('/live/' + n + '/rev').then(function (r) { return r.json(); })
         .then(applyRev).catch(function () {});
     }
-    function schedulePng(rev) {
+    function flushPng() {
+      if (suppressFetch || pendingRev <= lastRev) return;
+      lastRev = pendingRev;
+      lastFetchAt = Date.now();
+      var rv = lastRev;
+      figs.forEach(function (f) { f.draw(rv); });
+    }
+    // User-event responses render IMMEDIATELY (no 80ms coalesce wait);
+    // ticker/poll frames are coalesced and capped to ~5.5/s so continuous
+    // animation cannot saturate the renderer and delay button/slider clicks
+    // (user: "the blue area is clickable, but not properly responsive").
+    function schedulePng(rev, immediate) {
       if (rev > pendingRev) pendingRev = rev;
       if (suppressFetch) return;   // drag in progress: one fetch on release
-      if (pngPending) return;
-      pngPending = true;
-      setTimeout(function () {
-        pngPending = false;
-        if (pendingRev > lastRev) {
-          lastRev = pendingRev;
-          var rv = lastRev;
-          figs.forEach(function (f) { f.draw(rv); });
-        }
-      }, 80);
+      if (immediate) {
+        if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+        flushPng();
+      } else if (!flushTimer) {
+        var wait = Math.max(60, animInterval - (Date.now() - lastFetchAt));
+        flushTimer = setTimeout(function () { flushTimer = null; flushPng(); }, wait);
+      }
     }
     function applyResp(resp) {
-      if (resp && typeof resp.rev === 'number') schedulePng(resp.rev);
+      if (resp && typeof resp.rev === 'number') schedulePng(resp.rev, true);
     }
 
     function hitTest(p) {
@@ -199,6 +215,8 @@ LIVE_JS = r"""(function () {
           }
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(l, 0, 0);
+          // keep the blue press flash until the figure actually reflects it
+          if (overlay && overlay.getAttribute('data-flash') === '1') hideOverlay();
         };
         l.onerror = function () {                     // transient: retry once/s
           setTimeout(function () { if (drawnRev !== rev) draw(rev); }, 1000);
@@ -271,8 +289,11 @@ LIVE_JS = r"""(function () {
           + 'background:rgba(37,99,235,0.28);border:2px solid rgba(37,99,235,0.85);'
           + 'border-radius:4px;';
         wrap.appendChild(overlay);
+        overlay.setAttribute('data-flash', '1');
         if (flashTimer) clearTimeout(flashTimer);
-        flashTimer = setTimeout(hideOverlay, 350);
+        flashTimer = setTimeout(function () {
+          if (overlay && overlay.getAttribute('data-flash') === '1') hideOverlay();
+        }, 1500);
       }
       // dashed outline on the widget under the cursor BEFORE the click
       function showHover(w, sub) {
@@ -343,7 +364,7 @@ LIVE_JS = r"""(function () {
           dragId = null;
           suppressFetch = false;
           hideOverlay();
-          schedulePng(knownRev);   // exactly one render on release
+          schedulePng(knownRev, true);   // exactly one render on release
           return;
         }
         // do NOT clear a widget flash here: let it fade for 350ms so a quick
@@ -361,7 +382,7 @@ LIVE_JS = r"""(function () {
       canvas.addEventListener('pointercancel', function () {
         dragId = null; pendingCanvas = null; hideOverlay(); hideHover();
         suppressFetch = false;
-        schedulePng(knownRev);
+        schedulePng(knownRev, true);
       });
     });
 
@@ -466,6 +487,16 @@ LIVE_JS = r"""(function () {
 
     el.appendChild(status);
     setInterval(pollNow, 300);
+    // render_ms is 0 at hydration (no frame drawn yet): refresh the adaptive
+    // animation interval once real savefig costs have been measured.
+    setInterval(function () {
+      fetch('/live/meta').then(function (r) { return r.json(); }).then(function (m) {
+        var s = (m.slots || [])[n];
+        if (s && s.render_ms && s.render_ms.length) {
+          animInterval = Math.max(140, 3.5 * Math.max.apply(null, s.render_ms.concat([80])));
+        }
+      }).catch(function () {});
+    }, 5000);
   }
 
   // Hydration gate (user feedback after a server restart: "i cant click
@@ -526,6 +557,7 @@ class LiveSlot:
         self._widget_objs = []          # (widget, kind) parallel to widgets
         self.figures = []
         self._png_cache = {}
+        self._render_ms = {}            # smoothed savefig cost per figure
         self._globals = None
         self.anims = []                 # (ani, cycle_iter)
         self._tick_interval = 0.25
@@ -744,22 +776,32 @@ class LiveSlot:
 
     # -- rendering --------------------------------------------------------------
     def figure_png(self, fi: int) -> bytes:
+        # Check/claim the dirty render under the lock, then RELEASE the lock
+        # before savefig: a 200ms+ render must not block click/slider events
+        # or the animation ticker (user: "not properly responsive"). Python's
+        # GIL serializes Agg's C draw, so a ticker frame can only interleave
+        # between draw calls -- no exceptions (stress probe: 15 concurrent
+        # savefigs while ticking at ~20Hz -> 0 errors).
         with self.lock:
             if fi >= len(self.figures):
                 return b""
             key = fi
-            if self.dirty or key not in self._png_cache:
-                fig = self.figures[fi]
-                # savefig draws the figure internally (print_figure); the
-                # explicit canvas.draw() that used to sit here DOUBLED every
-                # render (probe on a physics-like 1260x720 figure: draw 186ms
-                # + savefig 234ms = 422ms vs savefig alone 234ms, and the
-                # savefig-alone output is byte-identical to draw+savefig).
-                buf = io.BytesIO()
-                fig.savefig(buf, format="png")
-                self._png_cache[key] = buf.getvalue()
-                self.dirty = False
-            return self._png_cache[key]
+            if not self.dirty and key in self._png_cache:
+                return self._png_cache[key]
+            fig = self.figures[fi]
+            self.dirty = False          # claim this render; later events re-dirty
+        # savefig draws the figure internally (print_figure); an explicit
+        # canvas.draw() before it used to DOUBLE every render.
+        t0 = time.perf_counter()
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png")
+        png = buf.getvalue()
+        cost_ms = (time.perf_counter() - t0) * 1000.0
+        with self.lock:
+            self._png_cache[key] = png
+            prev = self._render_ms.get(key, cost_ms)
+            self._render_ms[key] = 0.5 * prev + 0.5 * cost_ms
+        return png
 
     # -- widget interaction (image space) ---------------------------------------
     def _hit_widget(self, x_img: float, y_img: float):
@@ -929,6 +971,7 @@ class LiveSlot:
                 "anims": len(self.anims),
                 "widgets": widgets,
                 "figures": sizes,
+                "render_ms": [round(self._render_ms.get(i, 0)) for i in range(len(sizes))],
             }
 
     def stop(self):

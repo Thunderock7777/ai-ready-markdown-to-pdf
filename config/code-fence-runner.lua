@@ -230,7 +230,7 @@ pandoc.system.make_directory(CACHE_DIR, true)
 
 -- Bump only when the Lua-side cache FORMAT changes.  A language template change needs no bump:
 -- the template's own hash is part of the cache key.
-local CACHE_SCHEMA = "rf5"   -- rf5: <name>.anims sidecar + is_html in the cache key
+local CACHE_SCHEMA = "rf6"   -- rf6: anim artifacts are inline GIFs (rf5 had to_jshtml .html players)
 local CACHE_LIMIT = 200
 local CACHE_INDEX = CACHE_DIR .. "/.index"
 
@@ -315,12 +315,13 @@ local function read_meta(p)
   return figs
 end
 
--- animation player files: <name>_anim_<k>.html (python fences, whiteboard builds).
--- Mirrors find_figures but for the JS players the atexit hook exports.
+-- animation files: <name>_anim_<k>.gif (python fences, whiteboard builds).
+-- Mirrors find_figures but for the inline auto-playing GIFs the atexit hook
+-- exports (the whiteboard-HTML representation of a Matplotlib animation).
 local function find_anims(name)
   local found = {}
   for _, f in ipairs(pandoc.system.list_directory(CACHE_DIR)) do
-    local n = f:match("^" .. name .. "_anim_(%d+)%.html$")
+    local n = f:match("^" .. name .. "_anim_(%d+)%.gif$")
     if n then
       found[#found + 1] = { n = tonumber(n), path = CACHE_DIR .. "/" .. f }
     end
@@ -445,7 +446,7 @@ _DEPS   = os.path.abspath(@@DEPS@@)
 _WRITES = os.path.abspath(@@WRITES@@)
 _CAPTURE_FIGURES = @@FIGURES@@
 # Whiteboard-HTML build flag (part of the cache hash): PDF-only runs skip the
-# expensive to_jshtml() export and keep just the poster frame.
+# expensive GIF export and keep just the poster frame.
 _IS_HTML = @@ISHTML@@
 
 # ---- automatic dependency tracking: files READ by the block ----
@@ -603,8 +604,8 @@ def _install_mpl():
         # is still being imported by user code, so importing it here would
         # recurse and hit a partially initialized matplotlib module.
         import matplotlib.pyplot as plt
-        # Animations FIRST: poster frame for the PDF, JS player for the
-        # whiteboard-HTML build (_IS_HTML; PDF-only runs skip to_jshtml).
+        # Animations FIRST: poster frame for the PDF, inline auto-playing GIF
+        # for the whiteboard-HTML build (_IS_HTML; PDF-only runs skip the GIF).
         for _ani in _anims:
             if not _CAPTURE_FIGURES:
                 continue
@@ -627,15 +628,25 @@ def _install_mpl():
                     print("[code-fence-runner] could not capture animation poster:", _e, file=sys.stderr)
             if _IS_HTML:
                 try:
-                    _html = _ani.to_jshtml(embed_frames=True)
-                    if len(_html) > 5 * 1024 * 1024:
-                        print("[code-fence-runner] animation player HTML is large ("
-                              + str(len(_html) // (1024 * 1024))
+                    # Inline auto-playing GIF on the MAIN PAGE (no player tab,
+                    # no blob): PillowWriter needs no ffmpeg.
+                    from matplotlib.animation import PillowWriter
+                    _fps = 10
+                    try:
+                        if _ani.interval:
+                            _fps = max(1, min(50, round(1000.0 / _ani.interval)))
+                    except Exception:
+                        pass
+                    _gif = f"{_PREFIX}_anim_{next(_acnt)}.gif"
+                    # NOTE: PillowWriter is NOT a context manager (mpl 3.10
+                    # probe) -- pass the writer instance straight to save().
+                    _ani.save(_gif, writer=PillowWriter(fps=_fps))
+                    if os.path.getsize(_gif) > 5 * 1024 * 1024:
+                        print("[code-fence-runner] animation GIF is large ("
+                              + str(os.path.getsize(_gif) // (1024 * 1024))
                               + " MB); consider fewer frames", file=sys.stderr)
-                    with open(f"{_PREFIX}_anim_{next(_acnt)}.html", "w", encoding="utf-8") as _fh:
-                        _fh.write(_html)
                 except Exception as _e:
-                    print("[code-fence-runner] could not build animation player:", _e, file=sys.stderr)
+                    print("[code-fence-runner] could not build animation GIF:", _e, file=sys.stderr)
         for _num in list(plt.get_fignums()):
             _fig = plt.figure(_num)
             if _CAPTURE_FIGURES and not getattr(_fig, "_md2pdf_saved", False) and _has_content(_fig):
@@ -945,6 +956,10 @@ register{
   fp_source = "svg_template_v1",
   is_diagram = true,
   command = svg_command,
+  -- Whiteboard HTML: embed the RAW svg (data-URI <img> after pandoc
+  -- --embed-resources) so SMIL/CSS animations play in the browser; skip the
+  -- converter and the cache entirely in that mode (render() handles it).
+  inline_wb = true,
   precheck = function()
     local e = svg_python()
     if not exe_resolvable(e) then
@@ -2655,6 +2670,12 @@ local function run_fresh(el, spec, exe, name, is_html)
 end
 
 local function run_exec(el, spec, is_html)
+  -- Whiteboard-HTML inline specs (svg): the raw fence content IS the HTML
+  -- representation (render() embeds it as a data-URI <img>; SMIL animates in
+  -- the browser) -- no converter, no cache, no precheck needed in that mode.
+  if spec.inline_wb and is_html then
+    return { ok = true, out = "", err = "", figs = {}, anims = {} }
+  end
   -- Graceful degradation before anything else: e.g. an svg fence on a host
   -- without python+svglib renders as a code listing (nil ->
   -- process_code_block's source fallback) instead of an error box or a broken
@@ -2734,8 +2755,44 @@ local function render(el, spec, res, doc_state)
     blocks[#blocks + 1] = pandoc.CodeBlock(last_lines(trim_end(res.err), ERR_LINES), pandoc.Attr("", { "error" }))
   end
 
-  local figs = a["figures"] == "false" and {} or res.figs
-  if #figs == 0 and a["figures"] ~= "false" and a["img"] and a["img"] ~= "" then
+  -- UNIVERSAL FIGURE WIDTH: every generated figure (svg fence, mermaid,
+  -- matplotlib poster, animation GIF) spans 100% of the text width in BOTH
+  -- PDF and HTML unless the fence carries an explicit width= attribute --
+  -- one knob for every format. graphicx takes width=100\%; pandoc's Image
+  -- width attribute takes the plain "100%" and maps it to CSS width.
+  local function fig_width_latex()
+    if a["width"] then
+      -- escape % so LaTeX doesn't read it as a comment (width="50%")
+      return a["width"]:gsub("%%", "\\%%")
+    end
+    return "100\\%"
+  end
+
+  -- svg fence, whiteboard HTML: embed the RAW svg as a data-URI <img> (pandoc
+  -- --embed-resources) so SMIL/CSS animations play in the browser. The PDF
+  -- build keeps the static svglib figure. Write failure -> fall through to
+  -- the normal figure path (static fallback).
+  if spec.inline_wb and doc_state and doc_state.is_whiteboard_html and res.ok then
+    local sp = CACHE_DIR .. "/fence_svginline_" .. pandoc.sha1(el.text) .. ".svg"
+    if pcall(write_file, sp, el.text) then
+      blocks[#blocks + 1] = pandoc.RawBlock("latex",
+        "\\begin{md2pdffig}\n\\begin{center}\\includegraphics[keepaspectratio,width="
+        .. fig_width_latex() .. "]{" .. sp .. "}\\end{center}\n\\end{md2pdffig}")
+      return blocks
+    end
+  end
+
+  -- Matplotlib animations (whiteboard HTML): inline auto-playing GIFs on the
+  -- MAIN PAGE -- no player tab, no blob. The PDF keeps the static poster
+  -- below (XeLaTeX cannot embed animated GIFs).
+  local wb_anims = {}
+  if doc_state and doc_state.is_whiteboard_html and a["figures"] ~= "false" then
+    wb_anims = res.anims or {}
+  end
+  -- With animations, the inline GIF supersedes the static poster (its first
+  -- frame is the same picture); figures=false suppresses both.
+  local figs = (#wb_anims > 0 or a["figures"] == "false") and {} or res.figs
+  if #figs == 0 and a["figures"] ~= "false" and a["img"] and a["img"] ~= "" and #wb_anims == 0 then
     local img_p = slash(a["img"])
     if not img_p:match("^%a:/") and img_p:sub(1, 1) ~= "/" then
       img_p = normalize_posix_path(get_html_working_dir() .. "/" .. img_p)
@@ -2753,44 +2810,48 @@ local function render(el, spec, res, doc_state)
   for _, p in ipairs(figs) do
     if file_exists(to_os_path(p)) or file_exists(p) then
       local img_attr = pandoc.Attr("", {}, {})
-      if a["width"] then img_attr.attributes["width"] = a["width"] end
+      img_attr.attributes["width"] = a["width"] or "100%"   -- universal figure width
       local img = pandoc.Image({}, p, "", img_attr)
+      local wb = doc_state and doc_state.is_whiteboard_html
       if a["caption"] and pandoc.Figure then
         local cap = pandoc.read(a["caption"]).blocks
-        blocks[#blocks + 1] = pandoc.Figure(pandoc.Plain({ img }), cap)
+        local fig = pandoc.Figure(pandoc.Plain({ img }), cap)
+        if wb then
+          -- The latex writer DROPS Divs, so serialize the Figure to latex and
+          -- wrap it as raw text; pandoc's latex reader turns the marker env
+          -- back into Div.md2pdffig for html-collapsible-boxes' width rule.
+          blocks[#blocks + 1] = pandoc.RawBlock("latex",
+            "\\begin{md2pdffig}\n" .. pandoc.write(pandoc.Pandoc({ fig }), "latex") .. "\\end{md2pdffig}")
+        else
+          blocks[#blocks + 1] = fig
+        end
       else
         -- Caption-less figure: wrap in a NON-FLOATING \begin{center} so it is
         -- centered in place with no "Figure N:" label (an empty pandoc.Figure
         -- caption would print a stray label). LaTeX's center env centers and
         -- adds vertical space; pandoc's latex->html5 reader maps \begin{center}
         -- to <div class="center">, which latex.css already centers (.center img
-        -- margin:1em auto gives the ~1em padding).
-        local opts = "keepaspectratio"
-        if a["width"] then
-          -- escape % so LaTeX doesn't read it as a comment (width="50%")
-          opts = opts .. ",width=" .. a["width"]:gsub("%%", "\\%%")
+        -- margin:1em auto gives the ~1em padding). The md2pdffig wrapper is
+        -- whiteboard-only: XeLaTeX never sees it, and the html filter uses it
+        -- to apply the universal figure width.
+        local opts = "keepaspectratio,width=" .. fig_width_latex()
+        local inner = "\\begin{center}\\includegraphics[" .. opts .. "]{" .. p .. "}\\end{center}"
+        if wb then
+          inner = "\\begin{md2pdffig}\n" .. inner .. "\n\\end{md2pdffig}"
         end
-        blocks[#blocks + 1] = pandoc.RawBlock("latex",
-          "\\begin{center}\\includegraphics[" .. opts .. "]{" .. p .. "}\\end{center}")
+        blocks[#blocks + 1] = pandoc.RawBlock("latex", inner)
       end
     else
       warn("expected image not found: " .. p)
     end
   end
 
-  -- Matplotlib animation players: WHITEBOARD HTML only (the PDF keeps the
-  -- poster figure emitted above). Same 5-field wbhtmlembed payload as the
-  -- html fence, so html-collapsible-boxes.lua renders the play/pause tab
-  -- verbatim -- zero changes needed outside this file.
-  for _, ap in ipairs(res.anims or {}) do
-    if doc_state and doc_state.is_whiteboard_html then
-      local title = a["caption"] or a["title"] or "Matplotlib animation"
-      local payload_line = table.concat({
-        b64encode(title), b64encode(""), b64encode(""), "0",
-        b64encode(read_file(ap) or "")
-      }, "|")
+  for _, gp in ipairs(wb_anims) do
+    if file_exists(gp) then
+      local opts = "keepaspectratio,width=" .. fig_width_latex()
       blocks[#blocks + 1] = pandoc.RawBlock("latex",
-        "\n\\begin{wbhtmlembed}\n" .. payload_line .. "\n\\end{wbhtmlembed}\n")
+        "\\begin{md2pdffig}\n\\begin{center}\\includegraphics[" .. opts .. "]{" .. gp
+        .. "}\\end{center}\n\\end{md2pdffig}")
     end
   end
   return blocks

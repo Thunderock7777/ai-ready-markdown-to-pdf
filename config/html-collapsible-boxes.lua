@@ -388,6 +388,48 @@ function Pandoc(doc)
     doc = doc:walk({ Image = inline_local_image })
   end
 
+  -- Universal figure width (whiteboard HTML): code-fence-runner wraps every
+  -- figure IT generates (svg fence, mermaid, matplotlib poster/GIF) in
+  -- \begin{md2pdffig}, which pandoc's latex reader turns into Div.md2pdffig;
+  -- give those images 100% width (the latex writer drops width options on
+  -- \includegraphics, so this filter is the only place it can land). LaTeX
+  -- fence figures take the preprocessor path and are NOT wrapped, so they
+  -- keep their natural size.
+  doc = doc:walk({ Div = function(d)
+    if d.classes:includes("md2pdffig") then
+      return d:walk({ Image = function(img)
+        local attr = img.attr
+        local w = attr.attributes["width"]
+        -- pandoc's latex reader KEEPS \includegraphics widths verbatim, but a
+        -- LaTeX-escaped value ("100\%") is not valid CSS -- the writer drops
+        -- it. Unescape it ("100%") so the universal figure width lands as
+        -- style; an explicit width ("50\%" -> "50%") is preserved too, a
+        -- genuinely unescaped width is left alone, and a missing width
+        -- defaults to 100%.
+        local new_w
+        if w then
+          -- unescape ONLY "\%" -> "%"; leave e.g. "0.6\linewidth" untouched
+          -- (Lua patterns: literal backslash = \\, literal % = %% in BOTH
+          -- the pattern and the replacement string)
+          new_w = w:gsub("\\%%", "%%")
+          if new_w == w then return nil end
+        else
+          new_w = "100%"
+        end
+        -- pandoc 3.11 Lua API (probe-verified): Image's content accessor is
+        -- `caption`, its target is `src`; `content`/`target` are nil, and
+        -- in-place attr mutation does NOT write through -- so rebuild the
+        -- Image with a copied attribute table.
+        local attrs = {}
+        for k, v in pairs(attr.attributes) do attrs[k] = v end
+        attrs["width"] = new_w
+        return pandoc.Image(img.caption, img.src, img.title,
+          pandoc.Attr(attr.identifier, attr.classes, attrs))
+      end })
+    end
+    return nil
+  end })
+
   local new_blocks = process_block_sequence(doc.blocks, 0)
   local doc_id = compute_doc_id(doc)
 

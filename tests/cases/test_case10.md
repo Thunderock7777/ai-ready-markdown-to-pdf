@@ -214,3 +214,28 @@ plt.show()
 * **Zero-`ffmpeg` exports:** Uncomment `writer="pillow"` for inline `.gif`/`.webp` output or `ani.to_jshtml(...)` for a standalone HTML player with play/pause and speed controls (default size cap is 20 MB via `rcParams["animation.embed_limit"]`).
 
 For a visual walkthrough of building and updating plots step by step with `FuncAnimation`, check out this [Matplotlib FuncAnimation Plot Animation Tutorial](https://www.youtube.com/watch?v=CZHtWocvQdc).
+
+
+Not with two `flowchart` headers—Mermaid only allows one diagram declaration per block, and putting a second `flowchart` line inside the same fence triggers a syntax error. You can, however, render two independent flowcharts inside **one** Mermaid block using two `subgraph` blocks (or simply two unconnected groups of nodes).
+
+### Two Independent Flowcharts in One Block
+
+Using `subgraph` keeps them visually separated, gives each a title, and lets each use its own `direction`:
+
+```mermaid
+flowchart LR
+    subgraph Flow1["Pipeline A (Top-Down)"]
+        direction TB
+        A1[Input] --> A2{Valid?}
+        A2 -->|Yes| A3[Compile]
+        A2 -->|No| A4[Error]
+    end
+
+    subgraph Flow2["Pipeline B (Left-Right)"]
+        direction LR
+        B1[Start] --> B2[Process] --> B3[Done]
+    end
+```
+
+* **Without borders/titles:** Drop the `subgraph` wrappers and just define two sets of nodes with distinct IDs (`A1 --> A2` and `B1 --> B2`); Mermaid lays out disconnected graphs next to each other in the same canvas.
+* **Caveat for your pipeline:** Your `mermaid_command` compiles each fence to a single `<prefix>_1.pdf` file[cite: 9]. The `subgraph` trick produces **one combined image** containing both flowcharts—if you want two separate figures with independent captions or page breaks, split them into two separate `mermaid` fences.

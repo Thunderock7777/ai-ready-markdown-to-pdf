@@ -4,6 +4,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const cp = require('node:child_process');
 const fs = require('node:fs');
 const https = require('node:https');
 const Module = require('node:module');
@@ -63,6 +64,25 @@ function tmpDir(prefix = 'wbext-brutal-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
+// Stub pandoc/texlua/node invocations so T3/T6 exercise the real env/cache/
+// temp lifecycle without requiring a TeX/pandoc toolchain on the CI runner.
+async function withMockTools(fn) {
+  const orig = cp.execFile;
+  cp.execFile = (_cmd, args, _options, cb) => {
+    const outIdx = args.indexOf('-o');
+    if (outIdx >= 0 && args[outIdx + 1]) {
+      const out = args[outIdx + 1];
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      fs.writeFileSync(out, String(out).endsWith('.html')
+        ? '<html><head></head><body><p>mock</p></body></html>'
+        : 'WHITEBOARD_HTML_LAYOUT');
+    }
+    setImmediate(() => cb(null, '', ''));
+    return { stdin: { end() {} } };
+  };
+  try { return await fn(); } finally { cp.execFile = orig; }
+}
+
 function minimalConfigDir(root) {
   const cfg = path.join(root, 'config');
   fs.mkdirSync(cfg, { recursive: true });
@@ -83,8 +103,11 @@ for (const platform of ['darwin', 'linux', 'win32']) {
       fs.writeFileSync(fallback, '');
       // Explicit absolute fallback still wins when PATH is scrubbed.
       assert.equal(env.ext.resolveToolPath('pandoc', [fallback]), fallback);
-      // Bare command name is returned (fails loudly at execFile rather than throwing here).
-      assert.equal(env.ext.resolveToolPath('pandoc', []), 'pandoc');
+      // Either the bare name (fails loudly at execFile) or an absolute binary
+      // via PATH/fallback -- never a throw.
+      const resolved = env.ext.resolveToolPath('pandoc', []);
+      assert(resolved === 'pandoc' || path.isAbsolute(resolved) && resolved.endsWith('pandoc'),
+        `unexpected resolution: ${resolved}`);
       if (platform !== 'win32') {
         assert(EXT_SRC.includes("'/opt/homebrew/bin'") && EXT_SRC.includes("'/Library/TeX/texbin'"),
           'macOS PATH fallbacks missing');
@@ -130,7 +153,8 @@ test('T3 buildWhiteboardHtml survives hostile path and unwritable cache root', a
     const weird = path.join(root, 'dir with spaces & $var', "a&b [c] 'd'.md");
     fs.mkdirSync(path.dirname(weird), { recursive: true });
     fs.writeFileSync(weird, '# Hostile\n\nSome **text**.\n');
-    const res = await env.ext.buildWhiteboardHtml({ inputPath: weird, configDir: cfg });
+    const res = await withMockTools(() =>
+      env.ext.buildWhiteboardHtml({ inputPath: weird, configDir: cfg }));
     assert(res.html.includes('<body'));
     assert.equal(res.workDir, undefined, 'dangling workDir returned');
     const fallback = path.join(os.tmpdir(), 'whiteboard-html-preview', process.platform, 'md2pdf_cache');
@@ -219,8 +243,8 @@ test('T6 concurrent buildWhiteboardHtml calls clean up temp dirs', async () => {
     const cfg = minimalConfigDir(root);
     const doc = path.join(root, 'race.md');
     fs.writeFileSync(doc, '# Race\n');
-    const results = await Promise.all(
-      [1, 2, 3].map(() => env.ext.buildWhiteboardHtml({ inputPath: doc, configDir: cfg })));
+    const results = await withMockTools(() => Promise.all(
+      [1, 2, 3].map(() => env.ext.buildWhiteboardHtml({ inputPath: doc, configDir: cfg }))));
     assert(results.every((r) => r.html.includes('<body')));
     assert(EXT_SRC.includes('entry.buildSeq !== seq'), 'buildSeq stale-result guard missing');
     const after = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('wb-preview-'));

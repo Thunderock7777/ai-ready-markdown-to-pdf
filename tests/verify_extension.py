@@ -143,7 +143,7 @@ def check_extension_js(ext_dir):
         r = subprocess.run(["node", "--test", str(brutal)],
                            capture_output=True, text=True, errors="replace")
         report("brutal fault-injection suite (T1-T10)", r.returncode == 0,
-               (r.stderr or "").strip()[-400:])
+               (r.stderr or r.stdout or "").strip()[-600:])
     elif not brutal.is_file():
         report("extension_brutal.test.js exists", False, f"missing {brutal}")
     else:

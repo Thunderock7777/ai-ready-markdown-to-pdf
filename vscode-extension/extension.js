@@ -65,8 +65,10 @@ function hasWhiteboardHtmlLayout(text) {
 }
 
 /**
- * Downloads `setup.bat` from the public repo (if not already present beside `configDir`)
- * and launches it in an interactive VS Code Terminal.
+ * Downloads the platform's setup script from the public repo (if not already
+ * present beside `configDir`) and launches it in an interactive VS Code
+ * Terminal. Windows runs setup.bat; Linux/macOS run the cross-platform
+ * setup.py (a POSIX shell cannot execute a .bat file).
  * @param {vscode.ExtensionContext} context
  * @param {string | null} [configDir]
  * @returns {Promise<void>}
@@ -76,24 +78,26 @@ async function downloadAndRunSetup(context, configDir) {
   const repoConfigUrl = (cfg.get('repoBaseUrl') || DEFAULT_REPO_CONFIG_URL).trim().replace(/\/+$/, '');
   const repoBaseUrl = repoConfigUrl.replace(/\/config$/i, '');
 
+  const isWin = process.platform === 'win32';
+  const setupName = isWin ? 'setup.bat' : 'setup.py';
   const localRoot = configDir ? path.dirname(configDir) : '';
   const storageRoot = context && context.globalStorageUri && context.globalStorageUri.fsPath;
-  const targetRoot = (localRoot && fs.existsSync(path.join(localRoot, 'setup.bat')))
+  const targetRoot = (localRoot && fs.existsSync(path.join(localRoot, setupName)))
     ? localRoot
     : (storageRoot || localRoot || os.tmpdir());
-  const setupBatPath = path.join(targetRoot, 'setup.bat');
+  const setupPath = path.join(targetRoot, setupName);
 
-  if (!fs.existsSync(setupBatPath)) {
+  if (!fs.existsSync(setupPath)) {
     fs.mkdirSync(targetRoot, { recursive: true });
     await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
-        title: 'Whiteboard HTML: Downloading setup.bat from GitHub…',
+        title: `Whiteboard HTML: Downloading ${setupName} from GitHub…`,
         cancellable: false,
       },
       async () => {
-        const content = await fetchText(`${repoBaseUrl}/setup.bat`);
-        fs.writeFileSync(setupBatPath, content, 'utf8');
+        const content = await fetchText(`${repoBaseUrl}/${setupName}`);
+        fs.writeFileSync(setupPath, content, 'utf8');
       }
     );
   }
@@ -103,11 +107,7 @@ async function downloadAndRunSetup(context, configDir) {
     cwd: targetRoot,
   });
   term.show(true);
-  if (process.platform === 'win32') {
-    term.sendText(`cmd /c "${setupBatPath}"`, true);
-  } else {
-    term.sendText(`"${setupBatPath}"`, true);
-  }
+  term.sendText(isWin ? `cmd /c "${setupPath}"` : `python3 "${setupPath}"`, true);
 }
 
 /**
@@ -263,6 +263,12 @@ function resolveToolPath(configured, fallbacks) {
   if (!cmd) return fallbacks[0] || '';
   if (path.isAbsolute(cmd) && fs.existsSync(cmd)) return cmd;
   const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  if (process.platform !== 'win32') {
+    // VS Code launched from Dock/Finder on macOS often lacks Homebrew and
+    // TeX Live directories in its inherited PATH.
+    pathDirs.push('/opt/homebrew/bin', '/usr/local/bin', '/Library/TeX/texbin',
+      '/usr/local/texlive/current/bin/universal-darwin', '/usr/bin', '/bin');
+  }
   const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
   for (const dir of pathDirs) {
     for (const ext of exts) {
@@ -321,7 +327,7 @@ function execFileAsync(cmd, args, opts) {
  *   texluaPath?: string,
  *   nodePath?: string
  * }} params
- * @returns {Promise<{ html: string, workDir: string }>}
+ * @returns {Promise<{ html: string, sourceMap: object }>}
  */
 async function buildWhiteboardHtml(params) {
   const inputPath = params.inputPath;
@@ -338,7 +344,17 @@ async function buildWhiteboardHtml(params) {
   const docDir = path.dirname(inputPath);
   const baseName = path.basename(inputPath, path.extname(inputPath));
   const repoRoot = path.dirname(configDir);
-  const cacheDir = path.join(repoRoot, 'md2pdf_cache');
+  // Scope the fence cache per platform: compiled artifacts (C/C++ binaries,
+  // Python site-packages, absolute paths) must not be shared across OSes, and
+  // a read-only repoRoot must fall back to a writable temp location.
+  const preferredCache = path.join(repoRoot, 'md2pdf_cache', process.platform);
+  let cacheDir = preferredCache;
+  try {
+    fs.mkdirSync(preferredCache, { recursive: true });
+  } catch (_) {
+    cacheDir = path.join(os.tmpdir(), 'whiteboard-html-preview', process.platform, 'md2pdf_cache');
+    fs.mkdirSync(cacheDir, { recursive: true });
+  }
   const hash = crypto.createHash('sha1').update(inputPath).digest('hex').slice(0, 10);
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `wb-preview-${hash}-`));
 
@@ -475,7 +491,6 @@ async function buildWhiteboardHtml(params) {
     return {
       html: fs.readFileSync(htmlOutput, 'utf8'),
       sourceMap,
-      workDir,
     };
   } finally {
     try {
@@ -1128,7 +1143,7 @@ function renderStatusHtml(title, message) {
 </html>`;
 }
 
-/** @type {Map<string, { panel: vscode.WebviewPanel, docUri: vscode.Uri, buildSeq: number, ignoreEditorScrollUntil: number }>} */
+/** @type {Map<string, { panel: vscode.WebviewPanel, docUri: vscode.Uri, buildSeq: number, ignoreEditorScrollUntil: number, contentHash: string, scrollBridgeDisabled: boolean, reconnectTimer: ReturnType<typeof setTimeout> | null }>} */
 const activePanels = new Map();
 
 /**
@@ -1230,14 +1245,19 @@ async function openOrUpdatePreview(doc, context) {
     panel.webview.onDidReceiveMessage(async (msg) => {
       if (!msg || !msg.type) return;
       if (msg.type === 'wb:saveHtml') {
-        const defaultUri = vscode.Uri.file(path.join(docDir, msg.fileName || 'preview.html'));
-        const targetUri = await vscode.window.showSaveDialog({
-          defaultUri,
-          filters: { 'HTML Document': ['html', 'htm'] },
-        });
-        if (!targetUri) return;
-        await vscode.workspace.fs.writeFile(targetUri, Buffer.from(String(msg.html || ''), 'utf8'));
-        vscode.window.showInformationMessage(`Saved ${path.basename(targetUri.fsPath)}`);
+        try {
+          const defaultUri = vscode.Uri.file(path.join(docDir, msg.fileName || 'preview.html'));
+          const targetUri = await vscode.window.showSaveDialog({
+            defaultUri,
+            filters: { 'HTML Document': ['html', 'htm'] },
+          });
+          if (!targetUri) return;
+          await vscode.workspace.fs.writeFile(targetUri, Buffer.from(String(msg.html || ''), 'utf8'));
+          vscode.window.showInformationMessage(`Saved ${path.basename(targetUri.fsPath)}`);
+        } catch (err) {
+          vscode.window.showErrorMessage(
+            `Could not save HTML: ${err && err.message ? err.message : String(err)}`);
+        }
       } else if (msg.type === 'wb:refresh') {
         const latestDoc = await vscode.workspace.openTextDocument(entry.docUri);
         if (!(await saveIfRealFile(latestDoc))) return;
@@ -1435,7 +1455,12 @@ function activate(context) {
       vscode.workspace.onDidSaveTextDocument(async (doc) => {
         const key = doc.uri.toString();
         if (!activePanels.has(key)) return;
-        await openOrUpdatePreview(doc, context);
+        try {
+          await openOrUpdatePreview(doc, context);
+        } catch (err) {
+          vscode.window.showErrorMessage(
+            `Whiteboard HTML refresh failed: ${err && err.message ? err.message : String(err)}`);
+        }
       })
     );
   }
@@ -1492,4 +1517,6 @@ module.exports = {
   downloadAndRunSetup,
   buildWhiteboardHtml,
   transformHtmlForWebview,
+  resolveToolPath,
+  extractMermaidSources,
 };

@@ -136,6 +136,19 @@ def check_extension_js(ext_dir):
     else:
         skip("transformHtmlForWebview functional probe", "node not on PATH")
 
+    # Brutal fault-injection suite (T1-T10: PATH, setup dispatch, hostile repo/
+    # cache, config fallback, HTTPS faults, races, XSS, Mermaid, CSP).
+    brutal = HERE / "extension_brutal.test.js"
+    if have("node") and brutal.is_file():
+        r = subprocess.run(["node", "--test", str(brutal)],
+                           capture_output=True, text=True, errors="replace")
+        report("brutal fault-injection suite (T1-T10)", r.returncode == 0,
+               (r.stderr or "").strip()[-400:])
+    elif not brutal.is_file():
+        report("extension_brutal.test.js exists", False, f"missing {brutal}")
+    else:
+        skip("brutal fault-injection suite", "node not on PATH")
+
 
 # ---------------------------------------------------------------------------
 # 3. install_vscode_extension.py -- the cross-platform installer
